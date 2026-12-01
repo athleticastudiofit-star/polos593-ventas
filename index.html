@@ -647,7 +647,7 @@ async function cargarMayoristas(){ const { data } = await db.from('mayoristas').
 const precioLista = p => (TIPO==='mayorista' && MODO==='venta' && PM[p.tipo]!=null) ? +PM[p.tipo] : +p.precio_venta;
 function repreciarCarrito(){ cart.forEach(c=>{ const p=productosCache.find(x=>x.sku===c.sku); if(p) c.precio_unit=precioLista(p); }); }
 const provDe = sku => (productosCache.find(p=>p.sku===sku)||{}).proveedor || 'fabiola';
-const provNombre = k => (PROVS[k]&&PROVS[k].nombre) || ({fabiola:'Fabiola · ropa',perfumes:'Proveedor de perfumes',dani:'Sociedad de gorras (Dani y Homero)',propio:'Propio'}[k]) || k;
+const provNombre = k => (PROVS[k]&&PROVS[k].nombre) || ({fabiola:'Fabiola · ropa',perfumes:'Proveedor de perfumes',medias_polo:'Proveedor de medias Polo',dani:'Sociedad de gorras (Dani y Homero)',propio:'Propio'}[k]) || k;
 const esLocalVenta = () => TIPO==='local' || (TIPO==='mayorista' && MAY_ORIGEN==='tienda');
 function pintarMaySel(){
   const sel=document.getElementById('may-sel'); if(!sel) return;

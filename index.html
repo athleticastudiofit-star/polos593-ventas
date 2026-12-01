@@ -435,7 +435,7 @@ async function renderVender(){
 let SEL={genero:null,prenda:null,color:null};
 const PRENDA_LABEL={camisa_mujer:'Camisa Manga Larga',camisa_hombre:'Camisa Manga Larga',polo_pique:'Polo Piqué RL',polo_lacoste:'Polo Piqué Lacoste',camiseta_rl:'Camiseta Redonda Polo RL',camiseta_lacoste:'Camiseta Redonda Lacoste',camisa_corta_hombre:'Camisa Manga Corta',camisa_lacoste:'Camisa Manga Larga Lacoste'};
 const PRENDA_ICON={camisa_mujer:'👔',camisa_hombre:'👔',polo_pique:'🎽',polo_lacoste:'🎽',camiseta_rl:'👕',camiseta_lacoste:'👕',camisa_corta_hombre:'👔',camisa_lacoste:'👔'};
-const COLOR_HEX={'Blanco':'#f5f5f5','Negro':'#1a1a1a','Celeste Claro':'#a8d8ea','Celeste claro':'#a8d8ea','Navy':'#1b2a4a','Azul Marino':'#1b2a4a','Rosa Pastel':'#f4c2c2','Rosa pastel':'#f4c2c2','Amarillo':'#f4d03f','Gris Jaspe':'#9e9e9e','Verde Oliva':'#6b7a3a','Rojo Intenso':'#a93226','Café':'#6f4e37','Turquesa':'#40e0d0','Rojo':'#c0392b','Azul Rey':'#1e3a8a','Naranja':'#e67e22','Celeste Cielo':'#87ceeb','Verde Bosque':'#1e7a3a','Verde Agua':'#2dd4bf','Celeste 2':'#b0e0e6','Verde Lima':'#a3e635','Gris Oscuro':'#555555','Verde Menta':'#98e8b0','Celeste Pastel':'#cce7f0'};
+const COLOR_HEX={'Blanco':'#f5f5f5','Negro':'#1a1a1a','Celeste Claro':'#a8d8ea','Celeste claro':'#a8d8ea','Navy':'#1b2a4a','Azul Marino':'#1b2a4a','Rosa Pastel':'#f4c2c2','Rosa pastel':'#f4c2c2','Amarillo':'#f4d03f','Gris Jaspe':'#9e9e9e','Verde Oliva':'#6b7a3a','Rojo Intenso':'#a93226','Café':'#6f4e37','Turquesa':'#40e0d0','Rojo':'#c0392b','Azul Rey':'#1e3a8a','Naranja':'#e67e22','Celeste Cielo':'#87ceeb','Verde Bosque':'#1e7a3a','Verde Agua':'#2dd4bf','Celeste 2':'#b0e0e6','Verde Lima':'#a3e635','Gris Oscuro':'#555555','Verde Menta':'#98e8b0','Celeste Pastel':'#cce7f0','Azul marino':'#1f2740','Vino':'#7a1f2b'};
 // Polo piqué RL de mujer (30 sep 2026): mismo precio, colores y tallas que el de hombre
 Object.assign(PRENDA_LABEL,{polo_pique_mujer:'Polo Piqué RL'});
 Object.assign(PRENDA_ICON,{polo_pique_mujer:'🎽'});
@@ -479,6 +479,7 @@ function fotoPath(tipo,color){
     const o={'Vino':'vino','Café osito':'cafe','Celeste osito':'celeste','Gris osito':'gris','Beige':'beige','Rojo':'rojo','Azul osito':'azul','Azul logo rojo':'v2/gorra-azul-logo-rojo','Café logo beige':'v2/gorra-cafe-logo-beige'}[color];
     return o ? (o.startsWith('v2/')?`gorras/${o}-1`:`gorras/gorra-${o}-1`) : null; }
   if(tipo==='gorra'){ return ['Azul','Beige','Café','Celeste','Gris','Rojo','Vino'].includes(color)?`gorras/gorra-${slugColor(color)}-1`:null; }
+  if(tipo==='medias'){ const x={'Gris':'gris','Negro':'negro','Azul marino':'azul','Vino':'vino'}[color]; return x?`medias/media-${x}-1`:null; }
   const l=FOTO_LISTA[tipo]; return (l && l[1].includes(color)) ? l[0]+slugColor(color) : null;
 }
 const fotoDe = (tipo,color) => { const f=fotoPath(tipo,color); return f?`${FOTO_BASE}t/assets/${f}.webp`:null; };
@@ -491,6 +492,8 @@ const enTienda = p => Math.max(0,+p.stock||0);   // nunca mostrar stock negativo
 // Etiqueta/ícono de un tipo: si no está en los mapas, usa el nombre del producto (así un tipo nuevo no sale en crudo)
 // Gorra del jinete (17 nov 2026): producción propia con Dani, costo $3,25, precio $12 (por mayor $8 con "$ Precio final")
 Object.assign(PRENDA_LABEL,{gorra_jinete:'Gorra Jinete'}); Object.assign(PRENDA_ICON,{gorra_jinete:'🧢',gorra:'🧢'});
+// Medias con osito (1 dic 2026): $6, talla única. Costo y proveedor por confirmar con Homero.
+Object.assign(PRENDA_LABEL,{medias:'Medias con osito'}); Object.assign(PRENDA_ICON,{medias:'🧦'});
 Object.assign(COLOR_HEX,{'Verde':'#2F6E4E','Azul':'#5A6684','Crema':'#EFE6CC','Lila':'#B4ADD8','Verde salvia':'#85938C','Gris':'#6F706F'});
 Object.assign(COLOR_HEX,{'Café osito':'#42322E','Celeste osito':'#989D9D','Gris osito':'#4F5050','Azul osito':'#41485A','Azul logo rojo':'#1F2A4A','Café logo beige':'#5A3E2B'});
 // Perfumes (17 nov 2026): proveedor aparte, en consignación en la tienda o dropshipping. El "color" es el nombre del perfume.

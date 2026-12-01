@@ -475,7 +475,7 @@ function fotoPath(tipo,color){
   if(tipo==='polo_tommy_mujer') return ['Azul Marino','Coral','Celeste','Verde Oliva','Verde','Rojo','Blanco','Negro','Rosado','Amarillo'].includes(color)?`tommy/polo-tommy-m-${slugColor(color)}`:null;
   if(tipo==='polo_lacoste'){ const n=FOTO_LC[color]; return n?`polo-lc-${n}`:null; }
   if(tipo==='perfume'){ const p=productosCache.find(x=>x.tipo==='perfume'&&x.color===color); return p?`perfumes/perfume-${p.sku.slice(3)}-1`:null; }
-  if(tipo==='gorra_jinete'){ const g={'Verde':'verde','Azul':'azul','Crema':'crema','Blanco':'blanco','Lila':'lila','Rosado':'rosado','Celeste':'celeste','Verde salvia':'salvia','Gris':'gris'}[color]; if(g) return `gorras/v2/gorra-${g}-1`;
+  if(tipo==='gorra_jinete'){ const g={'Verde':'verde','Azul':'azul','Crema':'crema','Blanco':'blanco','Lila':'lila','Rosado':'rosado','Celeste':'celeste','Verde salvia':'salvia','Gris':'gris','Negro':'negro','Verde prelavada':'verde-prelavada'}[color]; if(g) return `gorras/v2/gorra-${g}-1`;
     const o={'Vino':'vino','Café osito':'cafe','Celeste osito':'celeste','Gris osito':'gris','Beige':'beige','Rojo':'rojo','Azul osito':'azul','Azul logo rojo':'v2/gorra-azul-logo-rojo','Café logo beige':'v2/gorra-cafe-logo-beige'}[color];
     return o ? (o.startsWith('v2/')?`gorras/${o}-1`:`gorras/gorra-${o}-1`) : null; }
   if(tipo==='gorra'){ return ['Azul','Beige','Café','Celeste','Gris','Rojo','Vino'].includes(color)?`gorras/gorra-${slugColor(color)}-1`:null; }

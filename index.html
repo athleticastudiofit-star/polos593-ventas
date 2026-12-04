@@ -534,11 +534,68 @@ async function crearColorNuevo(){
   for(const t of tallas){
     const m=base.find(p=>p.talla===t);
     const sku=`${pref}-${cod}-${String(t).toUpperCase().startsWith('ÚNI')||String(t).toUpperCase().startsWith('UNI')?'U':t}`; sku0=sku0||sku;
-    filas.push({sku, tipo:m.tipo, nombre:m.nombre, genero:m.genero, color, talla:t, costo:m.costo, precio_venta:m.precio_venta, stock:0, activo:true});
+    filas.push({sku, tipo:m.tipo, nombre:m.nombre, genero:m.genero, color, talla:t, costo:m.costo, precio_venta:m.precio_venta, stock:0, activo:true, proveedor:m.proveedor||'fabiola'});
   }
   const { error } = await db.from('productos').insert(filas);
   if(error){ toast('Error: '+error.message); return; }
   await loadProductos(); closeModal(); toast('✅ Color creado: '+color); pickColor(color);
+}
+// Prenda nueva (4 dic 2026, pedido de Homero): crear desde la venta una prenda que no existe (la proveedora tiene más modelos).
+// Tallas 2XL y 3XL: la proveedora cobra $5 más, así que costo y precio suben $5 solos.
+const TALLAS_NUEVA=['S','M','L','XL','2XL','3XL'], PLUS=['2XL','3XL'];
+function nuevaPrendaModal(){
+  const provs=[...new Set(['fabiola',...Object.keys(PROVS||{})])];
+  showModal(`<h3 style="margin:0 0 .4rem">➕ Prenda nueva</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:.7rem">Para una prenda que la proveedora tiene y aquí no aparece. Se crea con stock 0; después puedes agregarle más colores con «Color nuevo».</div>
+    <label class="muted" style="font-size:12px">Nombre de la prenda</label>
+    <input class="fld" id="np-nombre" placeholder="Ej: Camiseta Tommy cuello redondo" style="margin-bottom:.6rem">
+    <label class="muted" style="font-size:12px">Para</label>
+    <select class="fld" id="np-genero" style="margin-bottom:.6rem">
+      <option value="hombre" ${SEL.genero==='hombre'?'selected':''}>Hombre</option><option value="mujer" ${SEL.genero==='mujer'?'selected':''}>Mujer</option><option value="unisex">Hombre y mujer</option></select>
+    <label class="muted" style="font-size:12px">Color</label>
+    <input class="fld" id="np-color" placeholder="Ej: Azul marino" style="margin-bottom:.6rem">
+    <label class="muted" style="font-size:12px">Tallas</label>
+    <div id="np-tallas" style="display:flex;flex-wrap:wrap;gap:.4rem;margin:.2rem 0 .6rem">
+      ${TALLAS_NUEVA.map(t=>`<label style="display:flex;align-items:center;gap:.25rem;font-size:14px"><input type="checkbox" value="${t}" checked>${t}</label>`).join('')}
+      <label style="display:flex;align-items:center;gap:.25rem;font-size:14px"><input type="checkbox" id="np-unica">Talla única</label></div>
+    <div style="display:flex;gap:.6rem">
+      <div style="flex:1"><label class="muted" style="font-size:12px">Costo (S a XL)</label><input class="fld" id="np-costo" type="number" step="0.01" inputmode="decimal" placeholder="15"></div>
+      <div style="flex:1"><label class="muted" style="font-size:12px">Precio de venta (S a XL)</label><input class="fld" id="np-precio" type="number" step="0.01" inputmode="decimal" placeholder="25"></div></div>
+    <div class="muted" style="font-size:12px;margin:.4rem 0 .6rem">En 2XL y 3XL se suman $5 al costo y $5 al precio.</div>
+    <label class="muted" style="font-size:12px">Proveedor</label>
+    <select class="fld" id="np-prov" style="margin-bottom:.8rem">${provs.map(k=>`<option value="${k}">${provNombre(k)}</option>`).join('')}</select>
+    <button class="btn btn-green" style="width:100%;padding:.8rem" onclick="crearPrendaNueva()">Crear prenda</button>
+    <button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="closeModal()">Cancelar</button>`);
+  setTimeout(()=>{ const i=document.getElementById('np-nombre'); if(i) i.focus(); },50);
+}
+async function crearPrendaNueva(){
+  const v=id=>(document.getElementById(id).value||'').trim().replace(/\s+/g,' ');
+  const cap=t=>t.charAt(0).toUpperCase()+t.slice(1);
+  const nombre=cap(v('np-nombre')), color=cap(v('np-color')), genero=v('np-genero'), prov=v('np-prov')||'fabiola';
+  const costo=+v('np-costo'), precio=+v('np-precio');
+  if(nombre.length<3){ toast('Escribe el nombre de la prenda'); return; }
+  if(color.length<3){ toast('Escribe el color'); return; }
+  if(!(precio>0)){ toast('Pon el precio de venta'); return; }
+  if(!(costo>=0)){ toast('Pon el costo'); return; }
+  const unica=document.getElementById('np-unica').checked;
+  const tallas=unica?['Única']:[...document.querySelectorAll('#np-tallas input[type=checkbox][value]:checked')].map(x=>x.value);
+  if(!tallas.length){ toast('Elige al menos una talla'); return; }
+  const limpio=t=>t.normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z ]/g,'');
+  const slug=limpio(nombre).toLowerCase().trim().replace(/ +/g,'_');
+  const tipo=(productosCache.find(p=>limpio(p.nombre)===limpio(nombre) && (p.genero===genero))||{}).tipo || ('x_'+slug+(genero==='mujer'?'_mujer':''));
+  if(productosCache.some(p=>p.tipo===tipo && p.color.toLowerCase()===color.toLowerCase())){ closeModal(); SEL={genero:genero==='unisex'?(SEL.genero||'hombre'):genero,prenda:tipo,color:null}; renderWizard(); toast('Esa prenda y ese color ya existen'); return; }
+  const pal=limpio(nombre).split(' ').filter(w=>w.length>1);
+  const pref=('X'+pal.map(w=>w[0]).join('')).slice(0,4);
+  const cp=limpio(color).split(' ').filter(Boolean); let cod=(cp[0]||'X').slice(0,3)+cp.slice(1).map(w=>w[0]).join('');
+  const existe=k=>productosCache.some(p=>p.sku===k);
+  let n=1; while(tallas.some(t=>existe(`${pref}-${cod}${n>1?n:''}-${t==='Única'?'U':t}`))) n++;
+  if(n>1) cod=cod+n;
+  const filas=tallas.map(t=>{ const plus=PLUS.includes(t)?5:0;
+    return { sku:`${pref}-${cod}-${t==='Única'?'U':t}`, tipo, nombre, genero, color, talla:t, costo:Math.round((costo+plus)*100)/100, precio_venta:Math.round((precio+plus)*100)/100, stock:0, activo:true, proveedor:prov }; });
+  const { error } = await db.from('productos').insert(filas);
+  if(error){ toast('Error: '+error.message); return; }
+  await loadProductos(); closeModal(); toast('✅ Prenda creada: '+nombre+' · '+color);
+  SEL={genero:genero==='unisex'?(SEL.genero||'hombre'):genero, prenda:tipo, color}; renderWizard();
 }
 function pickTalla(sku){ addCart(sku); SEL={genero:SEL.genero,prenda:null,color:null}; toast('✓ Agregado al carrito'); renderWizard(); }
 function wizardBack(){ if(SEL.color) SEL.color=null; else if(SEL.prenda) SEL.prenda=null; else SEL.genero=null; renderWizard(); }
@@ -555,7 +612,8 @@ function renderWizard(){
       </div>`;
   } else if(!SEL.prenda){
     const tipos=[...new Set(prodsGenero(SEL.genero).map(p=>p.tipo))];
-    body=`<div class="wz-step">¿Qué prenda?</div><div class="wz-grid">${tipos.map(t=>`<button class="wz-btn" onclick="pickPrenda('${t}')"><span style="font-size:26px">${prendaIcon(t)}</span>${prendaLabel(t)}</button>`).join('')}</div>`;
+    body=`<div class="wz-step">¿Qué prenda?</div><div class="wz-grid">${tipos.map(t=>`<button class="wz-btn" onclick="pickPrenda('${t}')"><span style="font-size:26px">${prendaIcon(t)}</span>${prendaLabel(t)}</button>`).join('')}</div>`
+      + (!SOLO_TIPOS[VENDEDOR] ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevaPrendaModal()">➕ Prenda nueva (no está en la lista)</button>` : '');
   } else if(!SEL.color){
     const subset=prodsGenero(SEL.genero).filter(p=>p.tipo===SEL.prenda);
     const byColor={}; subset.forEach(p=>{ byColor[p.color]=(byColor[p.color]||0)+enTienda(p); });
@@ -566,7 +624,7 @@ function renderWizard(){
     body=`<div class="wz-step">¿Qué color? <span class="muted" style="font-size:13px;font-weight:400">· mira la foto</span></div>`
       + (hay.length?`<div class="wz-sec ok">✓ En la tienda</div>${grid(hay)}`:'')
       + (noHay.length?`<div class="wz-sec">${hay.length?'Otros colores · solo bajo pedido':'Bajo pedido · no hay en tienda'}</div>${grid(noHay)}`:'')
-      + (MODO==='stock' && (SEL.prenda==='gorra_jinete' || ES_ADMIN) ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevoColorModal()">➕ Color nuevo (no está en la lista)</button>` : '');
+      + (SEL.prenda!=='perfume' ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevoColorModal()">➕ Color nuevo (no está en la lista)</button>` : '');
   } else {
     const opts=prodsGenero(SEL.genero).filter(p=>p.tipo===SEL.prenda && p.color===SEL.color).sort((a,b)=>TALLA_ORDER.indexOf(a.talla)-TALLA_ORDER.indexOf(b.talla));
     const precio=opts[0]?(+opts[0].precio_venta>0?money(opts[0].precio_venta):'🏷️ liquidación: el precio se pone en "$ Precio final"'):'';

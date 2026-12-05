@@ -101,6 +101,7 @@ label.lbl{font-size:12px;color:var(--soft);display:block;margin-bottom:.25rem}
 .seg button{flex:1;padding:.6rem;border-radius:9px;border:1px solid var(--border);background:var(--surface2);color:var(--soft);font-weight:600}
 .seg button.on{background:var(--gold);color:#000;border-color:var(--gold)}
 .totline{display:flex;justify-content:space-between;padding:.3rem 0}
+.promo-box{background:rgba(34,160,90,.12);border:1px solid rgba(34,160,90,.45);border-radius:10px;padding:.6rem .7rem;margin-bottom:.6rem;font-size:13px}.promo-box.off{background:transparent;border-style:dashed;color:var(--muted,#888)}
 .totline.big{font-size:18px;font-weight:700;border-top:1px solid var(--border);margin-top:.4rem;padding-top:.6rem}
 .gain{color:var(--green)}
 
@@ -704,6 +705,63 @@ async function cargarConfigCuentas(){
 async function cargarMayoristas(){ const { data } = await db.from('mayoristas').select('*').eq('activo',true).order('nombre'); MAYORISTAS=data||[]; return MAYORISTAS; }
 const precioLista = p => (TIPO==='mayorista' && MODO==='venta' && PM[p.tipo]!=null) ? +PM[p.tipo] : +p.precio_venta;
 function repreciarCarrito(){ cart.forEach(c=>{ const p=productosCache.find(x=>x.sku===c.sku); if(p) c.precio_unit=precioLista(p); }); }
+// ── Promociones (5 dic 2026, pedido de Homero) ── Las mismas de la tienda: se aplican solas al carrito y
+// cada prenda se guarda con lo que DE VERDAD se cobró por ella (3 gorras $30 → $10 c/u), para saber
+// cuánto dejó cada cosa. Tallas 2XL/3XL suman su recargo encima del precio de la promo.
+const PROMOS=[
+  {k:'camisa', n:3, precio:95, envioGratis:true,  txt:'3 camisas formales por $95', tipos:['camisa_hombre','camisa_mujer','camisa_lacoste']},
+  {k:'polo',   n:3, precio:75, envioGratis:true,  txt:'3 polos por $75',            tipos:['polo_pique','polo_pique_mujer','polo_lacoste','polo_tommy','polo_tommy_mujer']},
+];
+const PROMO_GORRA={tipo:'gorra_jinete', tres:30}, PROMO_MEDIAS={tipo:'medias', dos:10}, PROMO_KIT=15;
+let PROMO_ON=true;
+const tipoDe = sku => (productosCache.find(p=>p.sku===sku)||{}).tipo;
+const baseTipo = t => { const ps=productosCache.filter(p=>p.tipo===t && +p.precio_venta>0); return ps.length?Math.min(...ps.map(p=>+p.precio_venta)):0; };
+// reparte `total` entre `pesos` en centavos exactos (lo que sobra por redondeo va a la primera)
+function repartir(total, pesos){
+  const s=pesos.reduce((a,b)=>a+b,0)||pesos.length; const r=pesos.map(w=>Math.floor((s?w/s:1/pesos.length)*total*100)/100);
+  r[0]=Math.round((r[0]+total-r.reduce((a,b)=>a+b,0))*100)/100; return r;
+}
+// Devuelve las líneas a guardar (con precio cobrado por prenda), las promos aplicadas y el ahorro.
+function promoCalc(){
+  const sinPromo = {lineas:cart.map(c=>({...c})), promos:[], ahorro:0, envioGratis:false};
+  if(!PROMO_ON || MODO!=='venta' || TIPO==='mayorista' || !cart.length) return sinPromo;
+  const uds=[]; cart.forEach(c=>{ for(let i=0;i<c.cantidad;i++) uds.push({c, tipo:tipoDe(c.sku), precio:+c.precio_unit}); });
+  const promos=[]; let envioGratis=false;
+  PROMOS.forEach(pr=>{
+    const g=uds.filter(u=>pr.tipos.includes(u.tipo)).sort((a,b)=>b.precio-a.precio);   // los más caros entran a la promo
+    const nP=Math.floor(g.length/pr.n); if(!nP) return;
+    let bajo=0;
+    for(let t=0;t<nP;t++){
+      const trio=g.slice(t*pr.n,(t+1)*pr.n);
+      const bases=trio.map(u=>baseTipo(u.tipo)||u.precio), rec=trio.map((u,i)=>Math.max(0,u.precio-bases[i]));   // recargo de tallas grandes
+      if(pr.precio >= bases.reduce((a,b)=>a+b,0)-0.001) continue;   // 3 polos a $24,99 ya suman menos de $75: la promo solo da el envío gratis
+      repartir(pr.precio, trio.map(()=>1)).forEach((v,i)=>{ trio[i].precio=Math.round((v+rec[i])*100)/100; }); bajo++;
+    }
+    if(bajo) promos.push(pr.txt+(nP>1?' ×'+nP:''));
+    if(pr.envioGratis && TIPO==='dropshipping'){ envioGratis=true; if(!bajo) promos.push(pr.txt.replace(/ por \$\d+/,'')+': envío gratis'); }
+  });
+  // Gorras y medias: arma la combinación más barata para el cliente (igual que la tienda)
+  const gs=uds.filter(u=>u.tipo===PROMO_GORRA.tipo), ms=uds.filter(u=>u.tipo===PROMO_MEDIAS.tipo);
+  const pG=gs.length?gs[0].precio:12, pM=ms.length?ms[0].precio:6;
+  const costo=k=>{ const g=gs.length-k, m=ms.length-k; return k*PROMO_KIT+Math.floor(g/3)*PROMO_GORRA.tres+(g%3)*pG+Math.floor(m/2)*PROMO_MEDIAS.dos+(m%2)*pM; };
+  let kits=0; for(let k=1;k<=Math.min(gs.length,ms.length);k++) if(costo(k)<costo(kits)) kits=k;
+  if(costo(kits) < gs.length*pG+ms.length*pM - 0.001){
+    for(let k=0;k<kits;k++){ const [vg,vm]=repartir(PROMO_KIT,[gs[k].precio,ms[k].precio]); gs[k].precio=vg; ms[k].precio=vm; }
+    const gr=gs.slice(kits), mr=ms.slice(kits), tg=Math.floor(gr.length/3), tm=Math.floor(mr.length/2);
+    for(let t=0;t<tg;t++) repartir(PROMO_GORRA.tres,[1,1,1]).forEach((v,i)=>{ gr[t*3+i].precio=v; });
+    for(let t=0;t<tm;t++) repartir(PROMO_MEDIAS.dos,[1,1]).forEach((v,i)=>{ mr[t*2+i].precio=v; });
+    if(kits) promos.push('Kit gorra + medias por $15'+(kits>1?' ×'+kits:''));
+    if(tg) promos.push('3 gorras por $30'+(tg>1?' ×'+tg:''));
+    if(tm) promos.push('2 pares de medias por $10'+(tm>1?' ×'+tm:''));
+  }
+  if(!promos.length) return sinPromo;
+  // vuelve a juntar por prenda y precio (una prenda puede quedar mitad en promo y mitad suelta)
+  const lineas=[];
+  uds.forEach(u=>{ const l=lineas.find(x=>x.sku===u.c.sku && Math.abs(x.precio_unit-u.precio)<0.001); if(l) l.cantidad++; else lineas.push({...u.c, cantidad:1, precio_unit:u.precio, precio_lista:+u.c.precio_unit}); });
+  const lista=cart.reduce((s,c)=>s+c.precio_unit*c.cantidad,0), neto=lineas.reduce((s,l)=>s+l.precio_unit*l.cantidad,0);
+  return {lineas, promos, ahorro:Math.round((lista-neto)*100)/100, envioGratis};
+}
+function togglePromo(){ PROMO_ON=!PROMO_ON; calcTotales(); }
 const provDe = sku => (productosCache.find(p=>p.sku===sku)||{}).proveedor || 'fabiola';
 const provNombre = k => (PROVS[k]&&PROVS[k].nombre) || ({fabiola:'Fabiola · ropa',perfumes:'Proveedor de perfumes',medias_polo:'Proveedor de medias Polo',dani:'Sociedad de gorras (Dani y Homero)',propio:'Propio'}[k]) || k;
 const esLocalVenta = () => TIPO==='local' || (TIPO==='mayorista' && MAY_ORIGEN==='tienda');
@@ -794,13 +852,14 @@ function setEnvio(m){
   calcTotales();
 }
 function calcTotales(){
-  const subtotal = cart.reduce((s,c)=>s+c.precio_unit*c.cantidad,0);
+  const PR = promoCalc();
+  const subtotal = PR.lineas.reduce((s,c)=>s+c.precio_unit*c.cantidad,0);
   const costo = cart.reduce((s,c)=>s+c.costo_unit*c.cantidad,0);
   let costoEnvio=0, envioCobrado=0;
   if(TIPO==='dropshipping'){
     const zona=document.getElementById('zona').value;
     costoEnvio=ENVIO[zona];
-    envioCobrado = ENVIO_MODO==='cliente'? costoEnvio : 0;
+    envioCobrado = (ENVIO_MODO==='cliente' && !PR.envioGratis)? costoEnvio : 0;
   } else if(TIPO==='contraentrega'){
     // El costo real de Pardux se conoce al generar la guía; hasta entonces se asume igual
     // a lo cobrado (neutro) y la ganancia se muestra como estimada.
@@ -821,8 +880,15 @@ function calcTotales(){
   const total = subtotal + envioCobrado - descuentoMonto;
   const ganancia = total - costo - costoEnvio;
   const el=document.getElementById('totales');
-  if(el) el.innerHTML = `
-    <div class="totline"><span class="muted">Productos</span><span>${money(subtotal)}</span></div>
+  const hayPromoPosible = MODO==='venta' && TIPO!=='mayorista' && cart.length;
+  const promoBox = !hayPromoPosible ? '' : (PROMO_ON && PR.promos.length
+    ? `<div class="promo-box">🎁 <b>${PR.promos.join(' · ')}</b>${PR.envioGratis&&TIPO==='dropshipping'?' · envío gratis':''}<br>
+        <small>Cada prenda se guarda con lo que se cobró: ${PR.lineas.filter(l=>l.precio_lista&&Math.abs(l.precio_lista-l.precio_unit)>0.001).map(l=>`${l.color||l.nombre} ${money(l.precio_unit)}`).join(', ')}</small>
+        <button class="btn btn-ghost" style="margin-top:.4rem;padding:.3rem .6rem;font-size:12px" onclick="togglePromo()">Quitar promo</button></div>`
+    : (!PROMO_ON ? `<div class="promo-box off">Promo quitada para esta venta. <button class="btn btn-ghost" style="padding:.3rem .6rem;font-size:12px" onclick="togglePromo()">Aplicar promo</button></div>` : ''));
+  if(el) el.innerHTML = promoBox + `
+    ${PR.ahorro>0?`<div class="totline"><span class="muted">Precio normal</span><span class="muted" style="text-decoration:line-through">${money(subtotal+PR.ahorro)}</span></div>`:''}
+    <div class="totline"><span class="muted">Productos${PR.ahorro>0?' con promo':''}</span><span>${money(subtotal)}</span></div>
     ${TIPO==='dropshipping'?`<div class="totline"><span class="muted">Envío cobrado al cliente</span><span>${money(envioCobrado)}</span></div>
       <div class="totline"><span class="muted">Costo de envío (lo pagas tú)</span><span>-${money(costoEnvio)}</span></div>`:''}
     ${TIPO==='contraentrega'?`<div class="totline"><span class="muted">Envío cobrado al cliente</span><span>${money(envioCobrado)}</span></div>
@@ -833,7 +899,7 @@ function calcTotales(){
     <div class="totline big"><span>${TIPO==='contraentrega'?'Total que cobra Pardux al entregar':'Total a cobrar'}</span><span>${money(total)}</span></div>
     ${TIPO==='mayorista'?(()=>{ const ab=Math.min(total,Math.max(0,parseFloat((document.getElementById('may-abono')||{}).value)||0)); return `<div class="totline"><span class="muted">Te pagó ahora</span><span>${money(ab)}</span></div><div class="totline"><span>Queda debiendo de esta entrega</span><b style="color:var(--yellow)">${money(total-ab)}</b></div>`; })():''}
     ${ES_ADMIN?`<div class="totline"><span class="muted">Tu ganancia${TIPO==='contraentrega'?' (estimada, antes del costo Pardux)':''}</span><span class="gain">${money(ganancia)}</span></div>`:''}`;
-  return {subtotal,costo,descuentoMonto,descTipo,descVal,costoEnvio,envioCobrado,total,ganancia};
+  return {subtotal,costo,descuentoMonto,descTipo,descVal,costoEnvio,envioCobrado,total,ganancia,lineas:PR.lineas,promos:PR.promos,ahorro:PR.ahorro};
 }
 async function registrarVenta(){
   if(!cart.length) return;
@@ -877,7 +943,7 @@ async function registrarVenta(){
     descuento_tipo:t.descTipo, descuento_valor:t.descVal, descuento_monto:t.descuentoMonto,
     subtotal:t.subtotal, total:t.total, costo_productos:t.costo, ganancia:t.ganancia,
     metodo_pago: esCOD ? 'Contra entrega' : document.getElementById('pago').value,
-    notas: [esMay?('🤝 Mayorista · '+(MAY_ORIGEN==='tienda'?'de la tienda':'la envía la proveedora')):null, direccion, sinStockNota].filter(Boolean).join(' · ')||null  // dirección exacta (+ aviso si se vendió sin stock)
+    notas: [esMay?('🤝 Mayorista · '+(MAY_ORIGEN==='tienda'?'de la tienda':'la envía la proveedora')):null, t.promos.length?('🎁 Promo: '+t.promos.join(' + ')+' (ahorro '+money(t.ahorro)+')'):null, direccion, sinStockNota].filter(Boolean).join(' · ')||null  // dirección exacta (+ aviso si se vendió sin stock)
   };
   const abono = esMay ? Math.min(t.total, Math.max(0, parseFloat(document.getElementById('may-abono').value)||0)) : 0;
   if(esMay){ venta.mayorista_id = may.id; if(!(abono>0)) venta.metodo_pago='Crédito'; }
@@ -885,10 +951,10 @@ async function registrarVenta(){
   const { data:vRow, error } = await db.from('ventas').insert(venta).select().single();
   if(error){ toast('Error: '+error.message); btn.disabled=false; btn.textContent='✅ Registrar venta'; return; }
   const esLocal = esLocalVenta();
-  const items = cart.map(c=>({venta_id:vRow.id, sku:c.sku, nombre:c.nombre, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, es_local:esLocal}));
+  const items = t.lineas.map(c=>({venta_id:vRow.id, sku:c.sku, nombre:c.nombre, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, es_local:esLocal}));
   await db.from('venta_items').insert(items);
   // datos para compartir (incluyen COLOR, que no se guarda en venta_items)
-  const shareItems = cart.map(c=>({nombre:c.nombre, color:c.color, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit}));
+  const shareItems = t.lineas.map(c=>({nombre:c.nombre, color:c.color, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit}));
   venta.direccion = direccion;
   const folio = vRow.folio;
   if(esMay){
@@ -899,7 +965,7 @@ async function registrarVenta(){
     try{ await revRpc('rev_admin_referido',{p_pin:staffPin(), p_vendedor:refId, p_venta_id:vRow.id, p_quien:VENDEDOR}); }
     catch(e){ alert('La venta se guardó, pero no se pudo asignar al vendedor: '+revError(e)); }
   }
-  cart=[]; TIPO='local'; ENVIO_MODO='cliente'; DESC_TIPO='no'; COD_ENVIO=COD_ENVIOS[0]; ENTREGA='local';
+  cart=[]; TIPO='local'; ENVIO_MODO='cliente'; DESC_TIPO='no'; COD_ENVIO=COD_ENVIOS[0]; ENTREGA='local'; PROMO_ON=true;
   if(esCOD) actualizarBadgeEnvios();
   if(esMay){ MAY_SEL=''; MAY_ORIGEN='tienda'; MAY_COBRA_ENVIO=true; toast(`✅ Entrega #${folio} a ${may.nombre}: ${money(t.total)} · debe ${money(t.total-abono)}`); renderVender(); return; }
   // Asesor → pantalla para compartir a Homero. Admin → solo confirma.

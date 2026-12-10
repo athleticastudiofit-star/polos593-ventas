@@ -89,6 +89,20 @@ label.lbl{font-size:12px;color:var(--soft);display:block;margin-bottom:.25rem}
 .wz-crumb{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-bottom:.7rem}
 .wz-crumb span{background:rgba(201,168,76,.12);color:var(--gold);padding:.22rem .6rem;border-radius:20px;font-size:12px;font-weight:600}
 .wz-back{background:none;border:none;color:var(--soft);font-size:13px;cursor:pointer;margin-left:auto;padding:.2rem .4rem}
+.wz-btn.wz-grupo{position:relative;padding:0;overflow:hidden;justify-content:flex-start;gap:0}
+.wz-grupo .wz-foto{aspect-ratio:1/1;border:0;border-radius:0}
+.wz-grupo .wz-tit{padding:.5rem .4rem .1rem;font-size:15px}
+.wz-grupo .sub{padding-bottom:.5rem}
+.wz-emoji{position:absolute;top:6px;left:6px;font-size:22px;background:rgba(0,0,0,.6);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;line-height:1}
+.wz-sinfoto{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;font-size:54px;width:100%;background:var(--surface)}
+.pago-grid{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
+.pago-grid button{padding:.8rem .4rem;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-weight:700;font-size:15px}
+.pago-grid button.on{background:var(--gold);color:#000;border-color:var(--gold)}
+.qr-box{background:#fff;border-radius:14px;padding:.8rem;text-align:center;color:#111;margin-top:.6rem}
+.qr-box img{width:100%;max-width:320px;display:block;margin:.3rem auto}
+.qr-monto{font-size:26px;font-weight:800;margin:.2rem 0}
+details.mas>summary{cursor:pointer;color:var(--soft);font-size:13px;font-weight:600;padding:.35rem 0;list-style:none}
+details.mas>summary::before{content:'➕ '}details.mas[open]>summary::before{content:'➖ '}
 
 /* Vender: buscador y carrito */
 .prod-pick{display:flex;justify-content:space-between;align-items:center;padding:.55rem .3rem;border-bottom:1px solid var(--border);gap:.5rem}
@@ -371,13 +385,13 @@ async function renderVender(){
         </div>
         <div class="muted" style="font-size:12px">Sale del stock de la tienda. No va a la proveedora.</div>
       </div>
-      <label class="lbl">Datos del cliente <span style="color:var(--soft)">(recomendado)</span></label>
+      <label class="lbl">👤 Datos del cliente <span style="color:var(--soft)">(pídelos ahora)</span></label>
       <div class="grid2" style="margin-bottom:.6rem">
-        <input class="fld" id="c-nombre" placeholder="Nombre">
-        <input class="fld" id="c-tel" placeholder="Teléfono 09…">
+        <input class="fld" id="c-nombre" placeholder="Nombre" autocomplete="off">
+        <input class="fld" id="c-tel" placeholder="WhatsApp 09…" inputmode="tel" autocomplete="off">
       </div>
       <div class="grid2" style="margin-bottom:.6rem">
-        <input class="fld" id="c-cedula" placeholder="Cédula">
+        <input class="fld" id="c-cedula" placeholder="Cédula" inputmode="numeric" autocomplete="off">
         <input class="fld" id="c-ciudad" placeholder="Ciudad">
       </div>
       <div id="ref-wrap" style="display:none;margin-bottom:.7rem">
@@ -408,17 +422,25 @@ async function renderVender(){
           </div>
         </div>
       </div>
-      <label class="lbl">Descuento (opcional)</label>
-      <div class="seg" style="margin-bottom:.5rem">
-        <button id="d-no" class="on" onclick="setDesc('no')">Sin desc.</button>
-        <button id="d-pct" onclick="setDesc('porcentaje')">% Porcentaje</button>
-        <button id="d-fin" onclick="setDesc('monto_final')">$ Precio final</button>
-      </div>
-      <input class="fld" id="desc-val" type="number" step="0.5" style="display:none;margin-bottom:.6rem" oninput="calcTotales()">
-      <div style="margin:.6rem 0" id="pago-wrap"><label class="lbl">Método de pago</label>
-        <select class="fld" id="pago"><option>Efectivo</option><option>Transferencia</option><option>Otro</option></select>
-      </div>
+      <details class="mas" id="desc-wrap" style="margin-bottom:.5rem"><summary>Descuento o precio especial</summary>
+        <div class="seg" style="margin:.4rem 0 .5rem">
+          <button id="d-no" class="on" onclick="setDesc('no')">Sin desc.</button>
+          <button id="d-pct" onclick="setDesc('porcentaje')">% Porcentaje</button>
+          <button id="d-fin" onclick="setDesc('monto_final')">$ Precio final</button>
+        </div>
+        <input class="fld" id="desc-val" type="number" step="0.5" inputmode="decimal" style="display:none;margin-bottom:.6rem" oninput="calcTotales()">
+      </details>
       <div id="totales"></div>
+      <div style="margin:.8rem 0 0" id="pago-wrap"><label class="lbl">💳 ¿Cómo paga?</label>
+        <input type="hidden" id="pago" value="Efectivo">
+        <div class="pago-grid">
+          <button id="pg-0" class="on" onclick="setPago('Efectivo')">💵 Efectivo</button>
+          <button id="pg-1" onclick="setPago('QR Deuna')">📲 QR Deuna</button>
+          <button id="pg-2" onclick="setPago('Transferencia')">🏦 Transferencia</button>
+          <button id="pg-3" onclick="setPago('Otro')">💳 Otro</button>
+        </div>
+        <div id="qr-wrap" style="display:none"></div>
+      </div>
       <button class="btn btn-green" style="width:100%;margin-top:.8rem;padding:.9rem" id="btn-vender" onclick="registrarVenta()">✅ Registrar venta</button>
     </div>
   `;
@@ -477,7 +499,7 @@ function fotoPath(tipo,color){
   if(tipo==='polo_lacoste'){ const n=FOTO_LC[color]; return n?`polo-lc-${n}`:null; }
   if(tipo==='perfume'){ const p=productosCache.find(x=>x.tipo==='perfume'&&x.color===color); return p?`perfumes/perfume-${p.sku.slice(3)}-1`:null; }
   if(tipo==='gorra_jinete'){ const g={'Verde':'verde','Azul':'azul','Crema':'crema','Blanco':'blanco','Lila':'lila','Rosado':'rosado','Celeste':'celeste','Verde salvia':'salvia','Gris':'gris','Negro':'negro','Verde prelavada':'verde-prelavada'}[color]; if(g) return `gorras/v2/gorra-${g}-1`;
-    const o={'Vino':'vino','Café osito':'cafe','Celeste osito':'celeste','Gris osito':'gris','Beige':'beige','Rojo':'rojo','Azul osito':'azul','Azul logo rojo':'v2/gorra-azul-logo-rojo','Café logo beige':'v2/gorra-cafe-logo-beige'}[color];
+    const o={'Vino':'vino','Café osito':'cafe','Celeste osito':'celeste','Gris osito':'gris','Beige':'beige','Rojo':'v2/gorra-rojo','Azul osito':'azul','Azul logo rojo':'v2/gorra-azul-logo-rojo','Café logo beige':'v2/gorra-cafe-logo-beige','Verde oscuro logo rojo':'v2/gorra-verde-oscuro-logo-rojo'}[color];
     return o ? (o.startsWith('v2/')?`gorras/${o}-1`:`gorras/gorra-${o}-1`) : null; }
   if(tipo==='gorra'){ return ['Azul','Beige','Café','Celeste','Gris','Rojo','Vino'].includes(color)?`gorras/gorra-${slugColor(color)}-1`:null; }
   if(tipo==='medias'){ const x={'Gris':'gris','Negro':'negro','Azul marino':'azul','Vino':'vino'}[color]; return x?`medias/media-${x}-1`:null; }
@@ -503,8 +525,36 @@ const prendaLabel = t => PRENDA_LABEL[t] || ((productosCache.find(p=>p.tipo===t)
 const prendaIcon  = t => PRENDA_ICON[t] || (String(t).startsWith('liq_') ? '🏷️' : '👕');
 const TALLA_ORDER=['XS','S','M','L','XL','2XL','3XL'];
 
-const prodsGenero = g => productosCache.filter(p => (p.genero===g || p.genero==='unisex') && !(MODO==='stock' && String(p.tipo).startsWith('liq_')) && (!SOLO_TIPOS[VENDEDOR] || SOLO_TIPOS[VENDEDOR].includes(p.tipo)));
-function pickGenero(g){ SEL={genero:g,prenda:null,color:null}; renderWizard(); }
+// ── Primer paso con fotos (10 dic 2026, pedido de Homero): gorras, medias y perfumes no son de hombre ni de mujer,
+// van aparte; la liquidación va junta en un solo botón (solo lo que hay en la tienda) y las prendas salen ordenadas.
+const GRUPOS=[
+  {k:'mujer', t:'Mujer', e:'👩', foto:'model-m-celeste-claro'}, {k:'hombre', t:'Hombre', e:'👨', foto:'model-h-navy'},
+  {k:'gorras', t:'Gorras', e:'🧢', tipos:['gorra_jinete','gorra'], foto:'gorras/v2/gorra-verde-1'}, {k:'medias', t:'Medias', e:'🧦', tipos:['medias']},
+  {k:'perfumes', t:'Perfumes', e:'🧴', tipos:['perfume'], foto:'perfumes/perfume-sauvage-1'}, {k:'liquidacion', t:'Liquidación', e:'🏷️'}];
+const TIPOS_ACC=GRUPOS.flatMap(g=>g.tipos||[]);
+const esLiq = t => String(t).startsWith('liq_');
+const grupoDe = k => GRUPOS.find(g=>g.k===k) || {k, t:k, e:'👕'};
+const ORDEN_PRENDA=['camisa_hombre','camisa_mujer','camisa_lacoste','camisa_rayada_hombre','camisa_rayada_mujer','camisa_corta_hombre','polo_pique','polo_pique_mujer','polo_lacoste','polo_tommy','polo_tommy_mujer','camiseta_rl','camiseta_lacoste','bermuda_hombre','bermuda_polo','vestido_polo_rl','vestido_tommy'];
+const ordenTipo = t => { const i=ORDEN_PRENDA.indexOf(t); return i<0?100:i; };
+const prodsGenero = g => { const G=grupoDe(g);
+  return productosCache.filter(p => !(MODO==='stock' && esLiq(p.tipo)) && (!SOLO_TIPOS[VENDEDOR] || SOLO_TIPOS[VENDEDOR].includes(p.tipo))
+    && (G.tipos ? G.tipos.includes(p.tipo) : g==='liquidacion' ? (esLiq(p.tipo) && enTienda(p)>0)
+        : ((p.genero===g || p.genero==='unisex') && !TIPOS_ACC.includes(p.tipo) && !esLiq(p.tipo)))); };
+const tiposDe = g => { const ps=prodsGenero(g), hay=t=>ps.some(p=>p.tipo===t && enTienda(p)>0)?0:1;   // lo que hay en la tienda primero
+  return [...new Set(ps.map(p=>p.tipo))].sort((a,b)=>hay(a)-hay(b) || ordenTipo(a)-ordenTipo(b) || prendaLabel(a).localeCompare(prendaLabel(b))); };
+const stockDe = l => l.reduce((s,p)=>s+enTienda(p),0);
+// foto que representa un grupo de productos: el color con más unidades en la tienda que tenga foto
+function fotoRep(prods, grande){
+  const orden=[...prods].sort((a,b)=>enTienda(b)-enTienda(a));
+  for(const p of orden){ const u=fotoDe(p.tipo,p.color); if(u) return grande?u.replace('/img/t/','/img/m/'):u; }
+  return null;
+}
+function tarjetaFoto(onclick, emoji, titulo, sub, prods, grande, fija){
+  const u=fija ? `${FOTO_BASE}m/assets/${fija}.webp` : fotoRep(prods, grande);
+  return `<button class="wz-btn wz-grupo" onclick="${onclick}">${u?`<span class="wz-foto"><img src="${u}" alt="" loading="lazy" onerror="var s=this.parentNode;if(s.nextElementSibling)s.nextElementSibling.remove();s.outerHTML='<span class=wz-sinfoto>${emoji}</span>'"></span><span class="wz-emoji">${emoji}</span>`:`<span class="wz-sinfoto">${emoji}</span>`}
+    <span class="wz-tit">${titulo}</span><span class="sub">${sub}</span></button>`;
+}
+function pickGenero(g){ const ts=tiposDe(g); SEL={genero:g,prenda:ts.length===1?ts[0]:null,color:null}; renderWizard(); }
 function pickPrenda(t){ SEL.prenda=t; SEL.color=null; renderWizard(); }
 function pickColor(c){ SEL.color=c; renderWizard(); }
 // Color nuevo desde el ingreso de mercadería (19 nov 2026): crea el producto con stock 0 copiando precio/costo/tallas del mismo tipo.
@@ -598,23 +648,25 @@ async function crearPrendaNueva(){
   await loadProductos(); closeModal(); toast('✅ Prenda creada: '+nombre+' · '+color);
   SEL={genero:genero==='unisex'?(SEL.genero||'hombre'):genero, prenda:tipo, color}; renderWizard();
 }
-function pickTalla(sku){ addCart(sku); SEL={genero:SEL.genero,prenda:null,color:null}; toast('✓ Agregado al carrito'); renderWizard(); }
-function wizardBack(){ if(SEL.color) SEL.color=null; else if(SEL.prenda) SEL.prenda=null; else SEL.genero=null; renderWizard(); }
+function pickTalla(sku){ addCart(sku); const uno=tiposDe(SEL.genero).length===1; SEL={genero:SEL.genero,prenda:uno?SEL.prenda:null,color:null}; toast('✓ Agregado al carrito'); renderWizard(); }
+function wizardBack(){ if(SEL.color) SEL.color=null; else if(SEL.prenda && tiposDe(SEL.genero).length>1) SEL.prenda=null; else { SEL.genero=null; SEL.prenda=null; } renderWizard(); }
 
 function renderWizard(){
   const el=document.getElementById('wizard'); if(!el) return;
-  const crumb = `<div class="wz-crumb">${SEL.genero?`<span>${SEL.genero==='mujer'?'👩 Mujer':'👨 Hombre'}</span>`:''}${SEL.prenda?`<span>${prendaLabel(SEL.prenda)}</span>`:''}${SEL.color?`<span>${SEL.color}</span>`:''}${(SEL.genero?`<button class="wz-back" onclick="wizardBack()">‹ Volver</button>`:'')}</div>`;
+  const grupos=GRUPOS.filter(G=>prodsGenero(G.k).length);
+  if(!SEL.genero && grupos.length===1){ const ts=tiposDe(grupos[0].k); SEL={genero:grupos[0].k, prenda:ts.length===1?ts[0]:null, color:null}; }   // Dani: solo gorras
+  const solo1 = grupos.length===1 && tiposDe(grupos[0].k).length===1;
+  const crumb = `<div class="wz-crumb">${SEL.genero?`<span>${grupoDe(SEL.genero).e} ${grupoDe(SEL.genero).t}</span>`:''}${SEL.prenda && tiposDe(SEL.genero).length>1?`<span>${prendaLabel(SEL.prenda)}</span>`:''}${SEL.color?`<span>${SEL.color}</span>`:''}${(SEL.genero && !(solo1 && !SEL.color)?`<button class="wz-back" onclick="wizardBack()">‹ Volver</button>`:'')}</div>`;
   let body='';
   if(!SEL.genero){
-    body=`<div class="wz-step">¿Para quién es?</div>
-      <div class="wz-grid">
-        <button class="wz-btn" onclick="pickGenero('mujer')"><span style="font-size:30px">👩</span>Mujer</button>
-        <button class="wz-btn" onclick="pickGenero('hombre')"><span style="font-size:30px">👨</span>Hombre</button>
-      </div>`;
+    body=`<div class="wz-step">¿Qué vas a vender?</div>
+      <div class="wz-grid">${grupos.map(G=>{ const ps=prodsGenero(G.k), n=stockDe(ps);
+        return tarjetaFoto(`pickGenero('${G.k}')`, G.e, G.t, n>0?`${n} en la tienda`:'bajo pedido', ps, true, G.foto); }).join('')}</div>`;
   } else if(!SEL.prenda){
-    const tipos=[...new Set(prodsGenero(SEL.genero).map(p=>p.tipo))];
-    body=`<div class="wz-step">¿Qué prenda?</div><div class="wz-grid">${tipos.map(t=>`<button class="wz-btn" onclick="pickPrenda('${t}')"><span style="font-size:26px">${prendaIcon(t)}</span>${prendaLabel(t)}</button>`).join('')}</div>`
-      + (!SOLO_TIPOS[VENDEDOR] ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevaPrendaModal()">➕ Prenda nueva (no está en la lista)</button>` : '');
+    const tipos=tiposDe(SEL.genero), esL=SEL.genero==='liquidacion';
+    body=`<div class="wz-step">${esL?'¿Cuál de liquidación?':'¿Qué prenda?'}</div><div class="wz-grid">${tipos.map(t=>{ const ps=prodsGenero(SEL.genero).filter(p=>p.tipo===t), n=stockDe(ps);
+        return tarjetaFoto(`pickPrenda('${t}')`, prendaIcon(t), esL?prendaLabel(t).replace(/ · Liq\.?$/,''):prendaLabel(t), n>0?`${n} en la tienda`:'bajo pedido', ps, false); }).join('')}</div>`
+      + (!SOLO_TIPOS[VENDEDOR] && (SEL.genero==='mujer'||SEL.genero==='hombre') ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevaPrendaModal()">➕ Prenda nueva (no está en la lista)</button>` : '');
   } else if(!SEL.color){
     const subset=prodsGenero(SEL.genero).filter(p=>p.tipo===SEL.prenda);
     const byColor={}; subset.forEach(p=>{ byColor[p.color]=(byColor[p.color]||0)+enTienda(p); });
@@ -625,7 +677,7 @@ function renderWizard(){
     body=`<div class="wz-step">¿Qué color? <span class="muted" style="font-size:13px;font-weight:400">· mira la foto</span></div>`
       + (hay.length?`<div class="wz-sec ok">✓ En la tienda</div>${grid(hay)}`:'')
       + (noHay.length?`<div class="wz-sec">${hay.length?'Otros colores · solo bajo pedido':'Bajo pedido · no hay en tienda'}</div>${grid(noHay)}`:'')
-      + (SEL.prenda!=='perfume' ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevoColorModal()">➕ Color nuevo (no está en la lista)</button>` : '');
+      + (SEL.prenda!=='perfume' && !esLiq(SEL.prenda) ? `<button class="btn btn-ghost" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="nuevoColorModal()">➕ Color nuevo (no está en la lista)</button>` : '');
   } else {
     const opts=prodsGenero(SEL.genero).filter(p=>p.tipo===SEL.prenda && p.color===SEL.color).sort((a,b)=>TALLA_ORDER.indexOf(a.talla)-TALLA_ORDER.indexOf(b.talla));
     const precio=opts[0]?(+opts[0].precio_venta>0?money(opts[0].precio_venta):'🏷️ liquidación: el precio se pone en "$ Precio final"'):'';
@@ -845,6 +897,30 @@ function setTipo(t){
   document.getElementById('pago-wrap').style.display = t==='contraentrega'?'none':'block';
   calcTotales();
 }
+// Pago (10 dic 2026): botones grandes; con QR Deuna se muestra el código de la cuenta del Pichincha y el monto
+const PAGOS=['Efectivo','QR Deuna','Transferencia','Otro'];
+let ULTIMO_TOTAL=0;
+function setPago(v){
+  const i=document.getElementById('pago'); if(i) i.value=v;
+  PAGOS.forEach((x,k)=>{ const b=document.getElementById('pg-'+k); if(b) b.classList.toggle('on',x===v); });
+  pintarQR();
+}
+function pintarQR(){
+  const w=document.getElementById('qr-wrap'); if(!w) return;
+  const on=(document.getElementById('pago')||{}).value==='QR Deuna' && TIPO!=='contraentrega';
+  w.style.display=on?'block':'none';
+  if(on) w.innerHTML=`<div class="qr-box"><div style="font-size:13px">Que escanee con <b>Deuna</b> o la app del <b>Banco Pichincha</b></div>
+    <img src="qr-deuna.png" alt="QR Deuna"><div class="qr-monto">${money(ULTIMO_TOTAL)}</div>
+    <div style="font-size:12px;color:#555">Revisa que te llegó el pago antes de registrar la venta.</div>
+    <button class="btn" style="margin-top:.5rem;background:#f1f1f1;color:#111;border:1px solid #ccc" onclick="qrGrande()">🔍 Ver en grande</button></div>`;
+}
+function qrGrande(){
+  showModal(`<div style="background:#fff;border-radius:14px;padding:1rem;text-align:center;color:#111">
+    <div style="font-size:15px;margin-bottom:.3rem">Escanea con <b>Deuna</b> o <b>Banco Pichincha</b></div>
+    <img src="qr-deuna.png" alt="QR Deuna" style="width:100%;max-width:420px">
+    <div style="font-size:32px;font-weight:800">${money(ULTIMO_TOTAL)}</div></div>
+    <button class="btn btn-gold" style="width:100%;margin-top:.7rem;padding:.8rem" onclick="closeModal()">Listo</button>`);
+}
 function setEnvio(m){
   ENVIO_MODO=m;
   document.getElementById('e-cli').classList.toggle('on',m==='cliente');
@@ -879,6 +955,7 @@ function calcTotales(){
   descuentoMonto = Math.round(descuentoMonto*100)/100;
   const total = subtotal + envioCobrado - descuentoMonto;
   const ganancia = total - costo - costoEnvio;
+  ULTIMO_TOTAL = total; pintarQR();
   const el=document.getElementById('totales');
   const hayPromoPosible = MODO==='venta' && TIPO!=='mayorista' && cart.length;
   const promoBox = !hayPromoPosible ? '' : (PROMO_ON && PR.promos.length

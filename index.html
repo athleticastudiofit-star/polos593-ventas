@@ -2141,13 +2141,18 @@ async function renderSocios(){
   const corte=(cfg.corte||'2026-11-17'), desde=corte+'T00:00:00-05:00';
   const [{data:vs},{data:movs},{data:peds}] = await Promise.all([
     db.from('ventas').select('id,folio,fecha,tipo,vendedor,cliente_nombre,subtotal,total,envio_cobrado,venta_items(sku,nombre,talla,cantidad,precio_unit)').eq('anulada',false).gte('fecha',desde).order('fecha',{ascending:false}),
-    db.from('soc_movimientos').select('*').eq('sociedad','gorras').order('fecha',{ascending:false}),
+    db.from('soc_movimientos').select('*').eq('sociedad','gorras').gte('fecha',desde).order('fecha',{ascending:false}),
     db.from('pedidos_stock').select('*').eq('proveedor','dani').neq('estado','anulado').order('fecha',{ascending:false}).limit(20)]);
   const esGJ = sku => String(sku).startsWith('GJ-');
+  const PRECIO_POLOS = +cfg.precio_polos||0, cierreTxt = cfg.cierre_fecha ? fechaCorta(cfg.cierre_fecha+'T12:00:00-05:00') : fechaCorta(desde);
   const ventas=(vs||[]).filter(x=>(x.venta_items||[]).some(i=>esGJ(i.sku))).map(x=>{
     const its=x.venta_items.filter(i=>esGJ(i.sku)); const bruto=its.reduce((a,i)=>a+(+i.precio_unit||0)*i.cantidad,0);
     const ratio = +x.subtotal>0 ? Math.max(0,(+x.total-(+x.envio_cobrado||0)))/(+x.subtotal) : 1;
-    return {...x, its, uds:its.reduce((a,i)=>a+i.cantidad,0), monto:Math.round(bruto*ratio*100)/100};
+    const uds=its.reduce((a,i)=>a+i.cantidad,0), cobrado=Math.round(bruto*ratio*100)/100;
+    // Desde el cierre del 10 dic, Polos le compra cada gorra a la sociedad a precio fijo (cfg.precio_polos);
+    // las que vende Dani por su cuenta entran a la sociedad completas.
+    const aPolos = PRECIO_POLOS>0 && x.vendedor!=='Dani';
+    return {...x, its, uds, cobrado, aPolos, monto: aPolos ? Math.round(uds*PRECIO_POLOS*100)/100 : cobrado};
   });
   const M=movs||[], gastos=M.filter(m=>m.tipo==='gasto'||m.tipo==='produccion'), pagosSocio=M.filter(m=>m.tipo==='pago_socio');
   const sum=(l,f)=>l.reduce((a,x)=>a+(+f(x)||0),0);
@@ -2156,17 +2161,18 @@ async function renderSocios(){
   const fondo=+cfg.fondo||0, ganancia=tVentas-tGastos;
   const vDani=sum(ventas.filter(x=>x.vendedor==='Dani'),x=>x.monto), vOtros=tVentas-vDani;
   const caja=fondo+tVentas-gCaja;
-  const pend=cfg.pendiente_cierre, pendPagado=pend && pagosSocio.some(p=>/cierre/i.test(p.concepto));
+  const pend=cfg.pendiente_cierre, pendPagado=pend && pagosSocio.some(p=>p.concepto===(pend.concepto||'Pago del cierre 17 nov (opción A)'));
+  const debePolos=sum(ventas.filter(x=>x.aPolos),x=>x.monto);
   const stock=productosCache.filter(p=>p.tipo==='gorra_jinete'&&+p.stock>0);
   const nStock=stock.reduce((a,p)=>a+(+p.stock),0);
   SOC={ventas,gastos};
   v.innerHTML = `
     <h2 class="page">🧢 Gorras · Dani y Homero</h2>
-    <div class="muted" style="font-size:12px;margin:-.4rem 0 .8rem">Socios 50-50 · cuenta desde el cierre del ${fechaCorta(desde)} (21 gorras vendidas, ganancia $74,95)</div>
+    <div class="muted" style="font-size:12px;margin:-.4rem 0 .8rem">Socios 50-50 · cuenta desde el cierre del ${cierreTxt}${cfg.cierre?` (${cfg.cierre.gorras||''} gorras vendidas, ganancia ${money(cfg.cierre.ganancia)})`:''}${cfg.historico?` · desde el inicio: ${cfg.historico.gorras} gorras, ganancia ${money(cfg.historico.ganancia)}`:''}${PRECIO_POLOS?` · Polos compra cada gorra a ${money(PRECIO_POLOS)}`:''}</div>
     <div class="grid2" style="margin-bottom:.6rem">
       <div class="card" style="margin:0;text-align:center"><div class="muted" style="font-size:12px">Caja de la sociedad</div><div style="font-size:22px;font-weight:700;color:var(--gold)">${money(caja)}</div></div>
       <div class="card" style="margin:0;text-align:center"><div class="muted" style="font-size:12px">Gorras en stock</div><div style="font-size:22px;font-weight:700">${nStock}</div></div>
-      <div class="card" style="margin:0;text-align:center"><div class="muted" style="font-size:12px">Vendido desde el corte</div><div style="font-size:20px;font-weight:700;color:var(--green)">${money(tVentas)}</div><div class="muted" style="font-size:11px">${sum(ventas,x=>x.uds)} gorras</div></div>
+      <div class="card" style="margin:0;text-align:center"><div class="muted" style="font-size:12px">Vendido desde el corte</div><div style="font-size:20px;font-weight:700;color:var(--green)">${money(tVentas)}</div><div class="muted" style="font-size:11px">${sum(ventas,x=>x.uds)} gorras${debePolos>0?` · Polos debe ${money(debePolos)}`:''}</div></div>
       <div class="card" style="margin:0;text-align:center"><div class="muted" style="font-size:12px">Ganancia desde el corte</div><div style="font-size:20px;font-weight:700;color:${ganancia>=0?'var(--green)':'var(--red)'}">${money(ganancia)}</div><div class="muted" style="font-size:11px">ventas − gastos ${money(tGastos)}</div></div>
     </div>
     <div class="grid2" style="margin-bottom:1rem">
@@ -2175,10 +2181,10 @@ async function renderSocios(){
     </div>
     <div class="card">
       <b>Balance de los socios</b>
-      <div class="muted" style="font-size:12px;margin:.2rem 0 .5rem">Inversión inicial: ${money(fondo)} el ${fechaCorta(desde)} (mitad de cada uno, ya igualados). Quedó en la caja, la guarda ${cfg.lo_tiene||'Homero'}, y desde ahí se trabaja. A cada uno le toca su mitad de la inversión + lo que puso de su bolsillo + mitad del resultado.</div>
+      <div class="muted" style="font-size:12px;margin:.2rem 0 .5rem">Inversión: ${money(fondo)} al cierre del ${cierreTxt} (mitad de cada uno).${PRECIO_POLOS?` Las gorras que vende Polos entran a ${money(PRECIO_POLOS)} c/u (Polos se las debe a la sociedad); las que vende Dani, completas.`:''} Quedó en la caja, la guarda ${cfg.lo_tiene||'Homero'}, y desde ahí se trabaja. A cada uno le toca su mitad de la inversión + lo que puso de su bolsillo + mitad del resultado.</div>
       <table style="width:100%;font-size:13px;border-collapse:collapse">
         <tr class="muted"><td></td><td style="text-align:right">Dani</td><td style="text-align:right">Homero</td></tr>
-        <tr><td>Inversión inicial ${fechaCorta(desde)} (mitad c/u)</td><td style="text-align:right">${money(fondo/2)}</td><td style="text-align:right">${money(fondo/2)}</td></tr>
+        <tr><td>Inversión (mitad c/u)</td><td style="text-align:right">${money(fondo/2)}</td><td style="text-align:right">${money(fondo/2)}</td></tr>
         <tr><td>Gastos que pagó de su bolsillo</td><td style="text-align:right">${money(gDani)}</td><td style="text-align:right">${money(gHom)}</td></tr>
         <tr><td>Mitad del resultado <small class="muted">(ventas − gastos)</small></td><td style="text-align:right">${money(ganancia/2)}</td><td style="text-align:right">${money(ganancia/2)}</td></tr>
         <tr style="font-weight:700;border-top:1px solid var(--border)"><td>Su parte de la caja</td><td style="text-align:right">${money(fondo/2+gDani+ganancia/2)}</td><td style="text-align:right">${money(fondo/2+gHom+ganancia/2)}</td></tr>
@@ -2186,8 +2192,8 @@ async function renderSocios(){
       <div style="margin-top:.5rem;font-size:13px">Las dos partes suman la caja (${money(caja)}), que la tiene ${cfg.lo_tiene||'Homero'}${vDani>0?`; Dani tiene en mano ${money(vDani)} de sus ventas`:''}. ${Math.abs(gDani-gHom)<0.01&&vDani===0?'<span style="color:var(--green)">✓ Están iguales: nadie le debe a nadie.</span>':`Si hoy se reparte, a Dani le tocan ${money(fondo/2+gDani+ganancia/2)}${vDani>0?` (ya tiene ${money(vDani)})`:''} y a Homero ${money(fondo/2+gHom+ganancia/2)}.`}</div>
       ${ganancia<0?'<div class="muted" style="font-size:11px;margin-top:.3rem">El resultado sale en negativo porque la producción nueva cuenta como gasto hasta que se vendan esas gorras.</div>':''}
       ${(()=>{
-        const ev=[{f:desde,t:'Inversión inicial (queda en caja, mitad de cada uno)',caja:fondo}];
-        ventas.forEach(x=>ev.push({f:x.fecha,t:`Venta #${x.folio} · ${x.uds} gorra${x.uds>1?'s':''} · ${x.vendedor||''}`,caja:x.monto}));
+        const ev=[{f:desde,t:'Inversión (queda en caja, mitad de cada uno)',caja:fondo}];
+        ventas.forEach(x=>ev.push({f:x.fecha,t:`Venta #${x.folio} · ${x.uds} gorra${x.uds>1?'s':''} · ${x.vendedor||''}${x.aPolos?` · Polos paga ${money(PRECIO_POLOS)} c/u (cobró ${money(x.cobrado)})`:''}`,caja:x.monto}));
         gastos.forEach(g=>ev.push({f:g.fecha,t:`${g.tipo==='produccion'?'Producción':'Gasto'}: ${g.concepto}`+(g.pagado_por==='Caja'?'':` (pagó ${g.pagado_por} de su bolsillo)`),caja:g.pagado_por==='Caja'?-g.monto:0,fuera:g.pagado_por==='Caja'?0:g.monto}));
         pagosSocio.forEach(m=>ev.push({f:m.fecha,t:`Pago entre socios: ${m.pagado_por} ${m.nota||''} · ${m.concepto}`,caja:0,fuera:m.monto}));
         ev.sort((a,b)=>new Date(a.f)-new Date(b.f));
@@ -2196,10 +2202,10 @@ async function renderSocios(){
         return `<div style="margin-top:.9rem"><b style="font-size:13px">Movimientos con fecha</b> <span class="muted" style="font-size:11px">— en gris: fuera de la caja</span>
           <table style="width:100%;font-size:12px;border-collapse:collapse;margin-top:.3rem"><tr class="muted"><td>Fecha</td><td>Movimiento</td><td style="text-align:right">Monto</td><td style="text-align:right">Caja</td></tr>${filas}</table></div>`;
       })()}
-      ${pend&&!pendPagado?`<div style="margin-top:.5rem;font-size:12px;color:var(--yellow)">Pendiente del cierre del ${fechaCorta(desde)}: ${pend.de} le paga ${money(pend.monto)} a ${pend.a}. <a href="#" onclick="pagoCierreSoc();return false" style="color:var(--gold)">Marcar como pagado</a></div>`:''}
+      ${pend&&!pendPagado?`<div style="margin-top:.5rem;font-size:12px;color:var(--yellow)">Pendiente del cierre del ${cierreTxt}: ${pend.de} le paga ${money(pend.monto)} a ${pend.a}. <a href="#" onclick="pagoCierreSoc();return false" style="color:var(--gold)">Marcar como pagado</a></div>`:''}
     </div>
     <h2 class="page" style="margin-top:1.2rem">Ventas desde el corte</h2>
-    ${ventas.length?`<div class="card" style="padding:.4rem .8rem">${ventas.map(x=>`<div style="padding:.45rem 0;border-bottom:1px solid var(--border);font-size:13px"><div class="row" style="justify-content:space-between"><b>#${x.folio} · ${x.cliente_nombre||'Cliente'}</b><b>${money(x.monto)}</b></div><div class="muted" style="font-size:12px">${fechaCorta(x.fecha)} · ${x.vendedor} · ${x.its.map(i=>`${i.cantidad>1?i.cantidad+'x ':''}${(productosCache.find(p=>p.sku===i.sku)||{}).color||i.sku}`).join(', ')}</div></div>`).join('')}</div>`:'<div class="empty" style="padding:1rem">Aún no hay ventas desde el corte. Se registran en Vender → Gorra Jinete.</div>'}
+    ${ventas.length?`<div class="card" style="padding:.4rem .8rem">${ventas.map(x=>`<div style="padding:.45rem 0;border-bottom:1px solid var(--border);font-size:13px"><div class="row" style="justify-content:space-between"><b>#${x.folio} · ${x.cliente_nombre||'Cliente'}</b><b>${money(x.monto)}</b></div><div class="muted" style="font-size:12px">${fechaCorta(x.fecha)} · ${x.vendedor}${x.aPolos?` · venta de Polos a ${money(PRECIO_POLOS)} c/u (cobró ${money(x.cobrado)})`:''} · ${x.its.map(i=>`${i.cantidad>1?i.cantidad+'x ':''}${(productosCache.find(p=>p.sku===i.sku)||{}).color||i.sku}`).join(', ')}</div></div>`).join('')}</div>`:'<div class="empty" style="padding:1rem">Aún no hay ventas desde el corte. Se registran en Vender → Gorra Jinete.</div>'}
     <h2 class="page" style="margin-top:1.2rem">Gastos e inversiones</h2>
     ${gastos.length?`<div class="card" style="padding:.4rem .8rem"><div class="muted" style="font-size:12px;padding:.3rem 0">Toca un gasto para corregirlo o borrarlo.</div>${gastos.map(g=>`<div onclick="editarGastoSoc('${g.id}')" style="cursor:pointer;padding:.45rem 0;border-bottom:1px solid var(--border);font-size:13px"><div class="row" style="justify-content:space-between"><b>${g.concepto} <span class="muted" style="font-weight:400">✏️</span></b><b>${money(g.monto)}</b></div><div class="muted" style="font-size:12px">${fechaCorta(g.fecha)} · ${g.tipo==='produccion'?'Producción':'Gasto'} · pagó ${g.pagado_por==='Caja'?'la caja de la sociedad':g.pagado_por}${g.nota?' · '+g.nota:''} · anotó ${g.registrado_por||''}</div></div>`).join('')}</div>`:'<div class="empty" style="padding:1rem">Aún no hay gastos desde el corte.</div>'}
     <h2 class="page" style="margin-top:1.2rem">Stock</h2>
@@ -2267,8 +2273,8 @@ async function eliminarGastoSoc(id){
 async function pagoCierreSoc(){
   let cfg={}; try{ cfg=JSON.parse(CONFIG.soc_gorras||'{}'); }catch(e){}
   const p=cfg.pendiente_cierre; if(!p) return;
-  if(!confirm(`¿${p.de} ya le pagó ${money(p.monto)} a ${p.a} (cierre del 17 nov)?`)) return;
-  const { error } = await db.from('soc_movimientos').insert({ sociedad:'gorras', tipo:'pago_socio', concepto:'Pago del cierre 17 nov (opción A)', monto:p.monto, pagado_por:p.de, nota:'a '+p.a, registrado_por:VENDEDOR });
+  if(!confirm(`¿${p.de} ya le pagó ${money(p.monto)} a ${p.a} (${p.concepto||'cierre del 17 nov'})?`)) return;
+  const { error } = await db.from('soc_movimientos').insert({ sociedad:'gorras', tipo:'pago_socio', concepto:p.concepto||'Pago del cierre 17 nov (opción A)', monto:p.monto, pagado_por:p.de, nota:'a '+p.a, registrado_por:VENDEDOR });
   if(error){ toast('Error: '+error.message); return; }
   toast('✅ Pago del cierre registrado'); renderSocios();
 }

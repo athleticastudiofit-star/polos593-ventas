@@ -2691,18 +2691,18 @@ document.addEventListener('keydown', ev=>{
 });
 
 // ── Etiquetas para imprimir ──
-// FORMATOS: hoja A4 adhesiva de 24 (70×37 mm, se compra en papelerías) o rollo térmico 50×30 mm.
+// FORMATOS: impresora pequeña de etiquetas en rollo (térmica). Sin hojas A4 (pedido de Homero, 14 dic).
 const ETQ_FORMATOS={
-  a4:   {txt:'Hoja A4 · 24 etiquetas (70×37 mm)', w:70, h:37, cols:3, filas:8},
-  rollo:{txt:'Rollo térmico 50×30 mm (una por etiqueta)', w:50, h:30, rollo:true},
-  rollo40:{txt:'Rollo térmico 40×30 mm', w:40, h:30, rollo:true}
+  rollo:  {txt:'Etiqueta 50×30 mm', w:50, h:30, rollo:true},
+  rollo40:{txt:'Etiqueta 40×30 mm', w:40, h:30, rollo:true},
+  rollo60:{txt:'Etiqueta 60×40 mm', w:60, h:40, rollo:true}
 };
-let ETQ={ items:[], formato:'a4', precio:true, barras:true, saltar:0 };
+let ETQ={ items:[], formato:'rollo', precio:true, barras:true, saltar:0 };
 async function abrirEtiquetas(items, titulo){
   if(!productosCache.length) await loadProductos();
   ETQ.items=(items||[]).filter(i=>i.n>0 && productosCache.some(p=>p.sku===i.sku));
   ETQ.titulo=titulo||'🏷️ Etiquetas';
-  ETQ.formato=localStorage.getItem('p593_etq_formato')||'a4';
+  ETQ.formato=localStorage.getItem('p593_etq_formato'); if(!ETQ_FORMATOS[ETQ.formato]) ETQ.formato='rollo';
   pintarEtiquetas();
   Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]).catch(()=>toast('No cargaron los generadores de código: revisa el internet'));
 }
@@ -2733,7 +2733,7 @@ function pintarEtiquetas(){
       :'<div class="muted" style="font-size:12px">Busca prendas arriba o toca “Todo lo que hay en la tienda”.</div>'}
     </div>
     <button class="btn btn-gold" style="width:100%;padding:.9rem" ${tot?'':'disabled'} onclick="imprimirEtiquetas()">🖨️ Imprimir ${tot} etiqueta${tot===1?'':'s'}${hojas?` · ${hojas} hoja${hojas===1?'':'s'}`:''}</button>
-    <div class="muted" style="font-size:11px;margin-top:.5rem">Al imprimir: escala <b>100 % / tamaño real</b>, márgenes <b>ninguno</b>${f.rollo?` y papel de <b>${f.w}×${f.h} mm</b>`:', papel A4'}. Prueba primero en una hoja normal y ponla encima de la de etiquetas a contraluz.</div>
+    <div class="muted" style="font-size:11px;margin-top:.5rem">Al imprimir: escala <b>100 % / tamaño real</b>, márgenes <b>ninguno</b> y papel de <b>${f.w}×${f.h} mm</b> (el tamaño del rollo de tu impresora). Imprime una sola primero para probar.</div>
     ${ETQ.items.length?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="ETQ.items=[];pintarEtiquetas()">Vaciar lista</button>`:''}`);
 }
 function etqBuscar(q){

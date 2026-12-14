@@ -138,6 +138,12 @@ td{padding:.5rem .4rem;border-bottom:1px solid var(--border);font-size:13px}
 .modal-bg.open{display:flex}
 .modal-box{background:var(--surface);border:1px solid var(--border);border-radius:16px 16px 0 0;padding:1.2rem;width:100%;max-width:520px;max-height:85vh;overflow:auto}
 @media(min-width:600px){.modal-bg{align-items:center}.modal-box{border-radius:16px}}
+.esc-bg{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:400;display:flex;align-items:flex-start;justify-content:center;overflow:auto}
+.esc-box{background:var(--surface);width:100%;max-width:520px;min-height:100%;padding:1rem}
+.esc-cam{width:100%;min-height:220px;background:#000;border-radius:12px;overflow:hidden}
+.esc-cam video{width:100%!important;display:block}
+.esc-msg{margin-top:.6rem;padding:.7rem;border:2px solid var(--green);border-radius:10px;font-size:14px;min-height:46px}
+.btn-scan{width:100%;padding:1rem;font-size:16px;margin-bottom:1rem;display:flex;align-items:center;justify-content:center;gap:.5rem}
 </style>
 </head>
 <body>
@@ -343,6 +349,7 @@ async function renderVender(){
       <b>⚠️ Esto NO es una venta.</b> Registra lo que la proveedora mandó a la tienda: suma al stock y a ella solo le queda esta referencia con lo que se le debe.
       <div class="muted" style="font-size:12px;margin-top:.3rem">Cuando vendas o entregues esas prendas, regístralo como venta <b>🏬 Local</b>. Si ella despacha directo al cliente, eso es <b>dropshipping</b>.</div>
       <button class="btn btn-gold" style="width:100%;margin-top:.6rem" onclick="irADropshipping()">🧾 Ir a Venta → Dropshipping</button></div>`:''}
+    <button class="btn btn-gold btn-scan" onclick="abrirEscaner()">📷 ${MODO==='stock'?'Escanear etiquetas de lo que entró':'Escanear etiqueta'}</button>
     <div class="card">
       <div id="wizard"></div>
     </div>
@@ -761,10 +768,11 @@ function repreciarCarrito(){ cart.forEach(c=>{ const p=productosCache.find(x=>x.
 // cada prenda se guarda con lo que DE VERDAD se cobró por ella (3 gorras $30 → $10 c/u), para saber
 // cuánto dejó cada cosa. Tallas 2XL/3XL suman su recargo encima del precio de la promo.
 const PROMOS=[
-  {k:'camisa', n:3, precio:95, envioGratis:true,  txt:'3 camisas formales por $95', tipos:['camisa_hombre','camisa_mujer','camisa_lacoste']},
-  {k:'polo',   n:3, precio:75, envioGratis:true,  txt:'3 polos por $75',            tipos:['polo_pique','polo_pique_mujer','polo_lacoste','polo_tommy','polo_tommy_mujer']},
+  {k:'camisa', n:3, precio:95, envioGratis:false, txt:'3 camisas formales por $95', tipos:['camisa_hombre','camisa_mujer','camisa_lacoste']},
+  {k:'polo',   n:3, precio:69.99, envioGratis:false, txt:'3 polos por $69,99',          tipos:['polo_pique','polo_pique_mujer','polo_lacoste','polo_tommy','polo_tommy_mujer']},
 ];
-const PROMO_GORRA={tipo:'gorra_jinete', tres:30}, PROMO_MEDIAS={tipo:'medias', dos:10}, PROMO_KIT=15;
+// 14 dic 2026 (Homero): gorra $15, medias $8, 3 gorras $39, 3 pares $20, kit gorra + medias $20.
+const PROMO_GORRA={tipo:'gorra_jinete', tres:39}, PROMO_MEDIAS={tipo:'medias', tres:20}, PROMO_KIT=20;
 let PROMO_ON=true;
 const tipoDe = sku => (productosCache.find(p=>p.sku===sku)||{}).tipo;
 const baseTipo = t => { const ps=productosCache.filter(p=>p.tipo===t && +p.precio_venta>0); return ps.length?Math.min(...ps.map(p=>+p.precio_venta)):0; };
@@ -794,17 +802,17 @@ function promoCalc(){
   });
   // Gorras y medias: arma la combinación más barata para el cliente (igual que la tienda)
   const gs=uds.filter(u=>u.tipo===PROMO_GORRA.tipo), ms=uds.filter(u=>u.tipo===PROMO_MEDIAS.tipo);
-  const pG=gs.length?gs[0].precio:12, pM=ms.length?ms[0].precio:6;
-  const costo=k=>{ const g=gs.length-k, m=ms.length-k; return k*PROMO_KIT+Math.floor(g/3)*PROMO_GORRA.tres+(g%3)*pG+Math.floor(m/2)*PROMO_MEDIAS.dos+(m%2)*pM; };
+  const pG=gs.length?gs[0].precio:15, pM=ms.length?ms[0].precio:8;
+  const costo=k=>{ const g=gs.length-k, m=ms.length-k; return k*PROMO_KIT+Math.floor(g/3)*PROMO_GORRA.tres+(g%3)*pG+Math.floor(m/3)*PROMO_MEDIAS.tres+(m%3)*pM; };
   let kits=0; for(let k=1;k<=Math.min(gs.length,ms.length);k++) if(costo(k)<costo(kits)) kits=k;
   if(costo(kits) < gs.length*pG+ms.length*pM - 0.001){
     for(let k=0;k<kits;k++){ const [vg,vm]=repartir(PROMO_KIT,[gs[k].precio,ms[k].precio]); gs[k].precio=vg; ms[k].precio=vm; }
-    const gr=gs.slice(kits), mr=ms.slice(kits), tg=Math.floor(gr.length/3), tm=Math.floor(mr.length/2);
+    const gr=gs.slice(kits), mr=ms.slice(kits), tg=Math.floor(gr.length/3), tm=Math.floor(mr.length/3);
     for(let t=0;t<tg;t++) repartir(PROMO_GORRA.tres,[1,1,1]).forEach((v,i)=>{ gr[t*3+i].precio=v; });
-    for(let t=0;t<tm;t++) repartir(PROMO_MEDIAS.dos,[1,1]).forEach((v,i)=>{ mr[t*2+i].precio=v; });
-    if(kits) promos.push('Kit gorra + medias por $15'+(kits>1?' ×'+kits:''));
-    if(tg) promos.push('3 gorras por $30'+(tg>1?' ×'+tg:''));
-    if(tm) promos.push('2 pares de medias por $10'+(tm>1?' ×'+tm:''));
+    for(let t=0;t<tm;t++) repartir(PROMO_MEDIAS.tres,[1,1,1]).forEach((v,i)=>{ mr[t*3+i].precio=v; });
+    if(kits) promos.push('Kit gorra + medias por $20'+(kits>1?' ×'+kits:''));
+    if(tg) promos.push('3 gorras por $39'+(tg>1?' ×'+tg:''));
+    if(tm) promos.push('3 pares de medias por $20'+(tm>1?' ×'+tm:''));
   }
   if(!promos.length) return sinPromo;
   // vuelve a juntar por prenda y precio (una prenda puede quedar mitad en promo y mitad suelta)
@@ -1297,6 +1305,7 @@ async function renderInventario(){
         <th>Producto</th><th>Color/Talla</th><th>Costo</th><th>Precio</th><th>Stock</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
+    <button class="btn btn-gold" style="width:100%;margin-bottom:.6rem" onclick="abrirEtiquetas([])">🏷️ Imprimir etiquetas</button>
     <button class="btn btn-ghost" style="width:100%" onclick="nuevoProducto()">+ Agregar producto / SKU</button>
   `;
   window._inv=prods; filtInv('');
@@ -1989,6 +1998,7 @@ async function registrarPedidoStock(){
     else { entro=true; if(!esHoy) await db.from('pedidos_stock').update({ recibido_at:fecha }).eq('id',ped.id); }
   }
   const msg = `${entro?'📥 INGRESO DE STOCK':'📥 PEDIDO PARA STOCK'} #${ped.folio}${t.consig?' · EN CONSIGNACIÓN':''}\n📅 ${fechaCorta(fecha)} · ${VENDEDOR}\n\n${lineasStock(items)}\n\n${t.consig?`🤝 Se paga cada prenda cuando se venda (a costo: ${money(t.costo)} en total)\n💵 *Ahora: envío ${money(t.envio)}*`:`💵 *A pagar a proveedora: ${money(t.total)}*\n   Prendas ${money(t.costo)} + Envío ${money(t.envio)}`}${notas?'\n\n📝 '+notas:''}\n\n🏬 Va a la tienda (no es venta)`;
+  window._etqIngreso = items.map(i=>({sku:i.sku,n:i.cantidad}));
   cart=[]; STOCK_ENVIO=ENVIO.provincia; STOCK_LLEGO=true; STOCK_FECHA=fechaInput(new Date()); STOCK_CONSIG=null;
   document.getElementById('view').innerHTML = `
     <div class="card" style="text-align:center;margin-top:1.5rem">
@@ -1996,6 +2006,7 @@ async function registrarPedidoStock(){
       <h2 class="page" style="margin:.4rem 0">${entro?'Ingreso':'Pedido'} de stock #${ped.folio} registrado</h2>
       <p class="muted" style="margin-bottom:1.3rem">${t.unidades} prenda(s) · ${money(t.total)} a la proveedora. ${entro?'Ya están en el inventario.':'Cuando llegue, márcalo en "Llegó a la tienda" y se suma al inventario.'}</p>
       <a class="btn btn-green" style="display:block;padding:1rem;text-decoration:none;font-size:16px" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">📲 Enviar referencia por WhatsApp</a>
+      <button class="btn btn-gold" style="width:100%;margin-top:.8rem;padding:.85rem" onclick="abrirEtiquetas(window._etqIngreso, '🏷️ Etiquetas del stock #${ped.folio}')">🏷️ Imprimir etiquetas de estas prendas</button>
       <button class="btn btn-ghost" style="width:100%;margin-top:.8rem;padding:.85rem" onclick="renderVender()">← Volver</button>
     </div>`;
 }
@@ -2026,7 +2037,7 @@ async function renderStockLista(){
       <div class="grid2" style="margin-top:.5rem">
         <button class="btn btn-green" onclick="recibirStock('${p.id}')">✅ Llegó a la tienda</button>
         <button class="btn btn-ghost" onclick="anularStock('${p.id}')">✖ No llegó / anular</button>
-      </div></div>`).join(''):'<div class="empty" style="padding:1rem">No hay pedidos en camino</div>'}
+      </div><button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="etiquetasPedido('${p.id}')">🏷️ Etiquetas</button></div>`).join(''):'<div class="empty" style="padding:1rem">No hay pedidos en camino</div>'}
     <h2 class="page" style="margin-top:1.4rem">💵 Por pagar a la proveedora <span class="muted" style="font-size:12px">· solo lo que entró a stock</span></h2>
     ${Object.keys(semanas).length?Object.keys(semanas).sort().map(k=>{ const ls=semanas[k], tot=ls.reduce((s,p)=>s+montoPedido(p),0), ini=new Date(k), fin=new Date(ini); fin.setDate(fin.getDate()+6);
       return `<div class="card"><div class="row" style="justify-content:space-between"><b>Semana ${fechaCorta(ini)} – ${fechaCorta(fin)}</b><b style="color:var(--gold)">${money(tot)}</b></div>
@@ -2034,7 +2045,7 @@ async function renderStockLista(){
         <button class="btn btn-ghost" style="width:100%;margin-top:.6rem" onclick="compartirSemanaStock('${k}')">📲 Enviar referencia por WhatsApp</button>
         ${ES_ADMIN?`<button class="btn btn-gold" style="width:100%;margin-top:.6rem" onclick="pagarSemanaStock('${k}')">💸 Ya le pagué ${money(tot)}</button>`:''}</div>`; }).join('')
       :'<div class="empty" style="padding:1rem">Nada pendiente de pago</div>'}
-    ${recibidos.length?`<h2 class="page" style="margin-top:1.4rem">✅ Recibidos hace poco</h2><div class="card" style="padding:.4rem .8rem">${recibidos.map(p=>`<div class="prod-pick"><div><b>Stock #${p.folio}</b> <small>· llegó ${fechaCorta(p.recibido_at)}${p.recibido_por?' · '+p.recibido_por:''}</small><small style="display:block">${detalle(p)}</small></div><small>${p.pagado_at?'pagado':'por pagar'}</small></div>`).join('')}</div>`:''}`;
+    ${recibidos.length?`<h2 class="page" style="margin-top:1.4rem">✅ Recibidos hace poco</h2><div class="card" style="padding:.4rem .8rem">${recibidos.map(p=>`<div class="prod-pick"><div><b>Stock #${p.folio}</b> <small>· llegó ${fechaCorta(p.recibido_at)}${p.recibido_por?' · '+p.recibido_por:''}</small><small style="display:block">${detalle(p)}</small></div><div style="text-align:right"><small>${p.pagado_at?'pagado':'por pagar'}</small><br><button class="btn btn-ghost" style="padding:.25rem .5rem;margin-top:.3rem;font-size:12px" onclick="etiquetasPedido('${p.id}')">🏷️</button></div></div>`).join('')}</div>`:''}`;
 }
 function compartirSemanaStock(k){
   const ls=(window._stockCache||[]).filter(p=>p.estado!=='anulado' && !p.pagado_at && lunesDe(p.fecha).toISOString()===k);
@@ -2586,6 +2597,215 @@ async function revGuardarCuenta(){
 
 // ── init ──
 initLogin();
+
+// ════════════ ETIQUETAS Y ESCÁNER (14 dic 2026) ════════════
+// Cada etiqueta lleva el SKU en un QR (lo lee la cámara de cualquier celular) y en código de barras
+// Code128 (lo lee una pistola lectora). Escanear = meter la prenda al carrito: en "Venta" la resta
+// del stock al registrar la venta local; en "Ingreso de mercadería" la suma. No cambia la base de datos.
+const JS_CARGADOS={};
+function cargarJS(url){
+  if(!JS_CARGADOS[url]) JS_CARGADOS[url]=new Promise((ok,mal)=>{ const s=document.createElement('script'); s.src=url; s.onload=ok; s.onerror=()=>{ delete JS_CARGADOS[url]; mal(new Error('No cargó '+url)); }; document.head.appendChild(s); });
+  return JS_CARGADOS[url];
+}
+const LIB_ESCANER='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+const LIB_QR='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+const LIB_BARRAS='https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js';
+
+// Busca el producto de un código leído (exacto, y si no, sin importar mayúsculas)
+function productoDeCodigo(cod){
+  cod=(cod||'').trim(); if(!cod) return null;
+  const m=cod.match(/[?&]sku=([^&]+)/); if(m) cod=decodeURIComponent(m[1]);
+  return productosCache.find(p=>p.sku===cod) || productosCache.find(p=>p.sku.toLowerCase()===cod.toLowerCase()) || null;
+}
+let AUDIO_CTX=null;
+function pitido(ok){
+  try{ AUDIO_CTX=AUDIO_CTX||new (window.AudioContext||window.webkitAudioContext)(); const o=AUDIO_CTX.createOscillator(), g=AUDIO_CTX.createGain();
+    o.frequency.value=ok?1500:300; g.gain.value=.15; o.connect(g); g.connect(AUDIO_CTX.destination); o.start(); o.stop(AUDIO_CTX.currentTime+(ok?.09:.35)); }catch(e){}
+  if(navigator.vibrate) navigator.vibrate(ok?60:[80,60,80]);
+}
+// Mete la prenda escaneada al carrito. Devuelve el producto o null.
+function escaneado(cod){
+  const p=productoDeCodigo(cod);
+  if(!p){ pitido(false); escMsg(`❌ Código no encontrado: <b>${(cod||'').replace(/</g,'&lt;')}</b>`, true); return null; }
+  addCart(p.sku); pitido(true);
+  const enCarrito=(cart.find(c=>c.sku===p.sku)||{}).cantidad||0;
+  const aviso = MODO==='venta' && (p.stock||0)<enCarrito ? ` <span style="color:var(--yellow)">· ⚠ en el sistema hay ${Math.max(0,p.stock||0)}</span>` : '';
+  escMsg(`✓ ${nombreCorto(p)} · ${p.color||''} · <b>${p.talla||''}</b> <span class="muted">(${enCarrito} en ${MODO==='stock'?'el ingreso':'el carrito'})</span>${aviso}`);
+  if(!document.getElementById('esc-bg')) toast('✓ '+nombreCorto(p)+' '+(p.color||'')+' '+(p.talla||''));
+  return p;
+}
+const nombreCorto = p => (p.nombre||'').replace('Liquidación · ','Liq. ').replace('Camisa Manga Larga','Camisa').replace('Polo Piqué','Polo').replace('Polo Ralph Lauren','RL').replace('Ralph Lauren','RL').replace('Polo RL','RL').replace('Tommy Hilfiger','Tommy').replace('Cuello Redondo','redonda').replace(/ +/g,' ').trim();
+
+// ── Escáner con la cámara ──
+let ESC=null, ESC_ULT={cod:'',t:0};
+function escMsg(html, error){
+  const el=document.getElementById('esc-msg'); if(!el) return;
+  el.innerHTML=html; el.style.borderColor=error?'var(--red)':'var(--green)';
+  const ls=document.getElementById('esc-lista'); if(!ls) return;
+  ls.innerHTML = cart.length ? cart.slice().reverse().map(c=>`<div class="row" style="justify-content:space-between;padding:.35rem 0;border-bottom:1px solid var(--border)"><span style="font-size:13px">${nombreCorto(c)} · ${c.color||''} · <b>${c.talla||''}</b></span><span class="row" style="gap:.3rem"><button class="btn btn-ghost" style="padding:.2rem .6rem" onclick="chgQty('${c.sku}',-1);escMsg(document.getElementById('esc-msg').innerHTML)">−</button><b>${c.cantidad}</b><button class="btn btn-ghost" style="padding:.2rem .6rem" onclick="chgQty('${c.sku}',1);escMsg(document.getElementById('esc-msg').innerHTML)">+</button></span></div>`).join('') : '<div class="muted" style="font-size:12px;padding:.4rem 0">Aún no escaneas nada</div>';
+}
+async function abrirEscaner(){
+  if(document.getElementById('esc-bg')) return;
+  const bg=document.createElement('div'); bg.id='esc-bg'; bg.className='esc-bg';
+  bg.innerHTML=`<div class="esc-box">
+    <div class="row" style="justify-content:space-between;margin-bottom:.5rem"><b>📷 ${MODO==='stock'?'Escanear lo que entró':'Escanear para vender'}</b><button class="btn btn-gold" onclick="cerrarEscaner()">Listo</button></div>
+    <div id="esc-cam" class="esc-cam"><div class="muted" style="padding:2rem;text-align:center">Abriendo la cámara…</div></div>
+    <div id="esc-msg" class="esc-msg">Apunta al código de la etiqueta. Cada prenda se escanea una vez.</div>
+    <div class="row" style="gap:.4rem;margin:.5rem 0"><input class="fld" id="esc-manual" placeholder="o escribe el código (ej. PP-ROJ-L)" autocapitalize="characters" autocomplete="off" onkeydown="if(event.key==='Enter'){escaneado(this.value);this.value='';}" style="flex:1"><button class="btn btn-ghost" onclick="const i=document.getElementById('esc-manual');escaneado(i.value);i.value='';">Agregar</button></div>
+    <div id="esc-lista"></div></div>`;
+  document.body.appendChild(bg); escMsg(document.getElementById('esc-msg').innerHTML);
+  try{
+    await cargarJS(LIB_ESCANER);
+    if(!document.getElementById('esc-bg')) return;
+    const F=Html5QrcodeSupportedFormats;
+    ESC=new Html5Qrcode('esc-cam',{ formatsToSupport:[F.QR_CODE,F.CODE_128], experimentalFeatures:{useBarCodeDetectorIfSupported:true}, verbose:false });
+    await ESC.start({facingMode:'environment'}, { fps:12, qrbox:(w,h)=>{ const s=Math.floor(Math.min(w,h)*0.75); return {width:s,height:Math.floor(s*0.8)}; } }, txt=>{
+      const ahora=Date.now();
+      // La cámara lee la misma etiqueta muchas veces por segundo: cuenta una vez y vuelve a contar
+      // solo si esa etiqueta salió de la cámara por más de 1,2 s (para escanear 2 prendas iguales).
+      if(txt===ESC_ULT.cod && ahora-ESC_ULT.t<1200){ ESC_ULT.t=ahora; return; }
+      ESC_ULT={cod:txt,t:ahora}; escaneado(txt);
+    }, ()=>{});
+  }catch(e){
+    const cam=document.getElementById('esc-cam');
+    if(cam) cam.innerHTML=`<div style="padding:1rem;font-size:13px">⚠️ No se pudo abrir la cámara.<br><span class="muted">Dale permiso de cámara a esta página (candado de la barra de direcciones) o escribe el código abajo.</span><br><small class="muted">${(e&&e.message||e||'').toString().replace(/</g,'&lt;')}</small></div>`;
+  }
+}
+async function cerrarEscaner(){
+  const e=ESC; ESC=null;
+  if(e){ try{ await e.stop(); }catch(_){} try{ e.clear(); }catch(_){} }
+  const bg=document.getElementById('esc-bg'); if(bg) bg.remove();
+  renderCart();
+}
+
+// ── Pistola lectora (USB o Bluetooth): escribe el código como un teclado muy rápido y termina en Enter ──
+let PISTOLA={buf:'',t:0};
+document.addEventListener('keydown', ev=>{
+  if(TAB!=='vender' || document.getElementById('app').style.display!=='block') return;
+  const a=document.activeElement; if(a && (a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)) return;
+  const ahora=Date.now();
+  if(ahora-PISTOLA.t>80) PISTOLA.buf='';
+  PISTOLA.t=ahora;
+  if(ev.key==='Enter'){ if(PISTOLA.buf.length>=4){ ev.preventDefault(); escaneado(PISTOLA.buf); } PISTOLA.buf=''; return; }
+  if(ev.key.length===1) PISTOLA.buf+=ev.key;
+});
+
+// ── Etiquetas para imprimir ──
+// FORMATOS: hoja A4 adhesiva de 24 (70×37 mm, se compra en papelerías) o rollo térmico 50×30 mm.
+const ETQ_FORMATOS={
+  a4:   {txt:'Hoja A4 · 24 etiquetas (70×37 mm)', w:70, h:37, cols:3, filas:8},
+  rollo:{txt:'Rollo térmico 50×30 mm (una por etiqueta)', w:50, h:30, rollo:true},
+  rollo40:{txt:'Rollo térmico 40×30 mm', w:40, h:30, rollo:true}
+};
+let ETQ={ items:[], formato:'a4', precio:true, barras:true, saltar:0 };
+async function abrirEtiquetas(items, titulo){
+  if(!productosCache.length) await loadProductos();
+  ETQ.items=(items||[]).filter(i=>i.n>0 && productosCache.some(p=>p.sku===i.sku));
+  ETQ.titulo=titulo||'🏷️ Etiquetas';
+  ETQ.formato=localStorage.getItem('p593_etq_formato')||'a4';
+  pintarEtiquetas();
+  Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]).catch(()=>toast('No cargaron los generadores de código: revisa el internet'));
+}
+function etqTotal(){ return ETQ.items.reduce((s,i)=>s+i.n,0); }
+function pintarEtiquetas(){
+  const f=ETQ_FORMATOS[ETQ.formato];
+  const por=f.rollo?0:f.cols*f.filas, tot=etqTotal(), hojas=por?Math.ceil((tot+ETQ.saltar)/por):0;
+  const enTienda=productosCache.filter(p=>(p.stock||0)>0), uTienda=enTienda.reduce((s,p)=>s+p.stock,0);
+  showModal(`
+    <div class="row" style="justify-content:space-between;margin-bottom:.6rem"><b>${ETQ.titulo}</b><button class="btn btn-ghost" onclick="closeModal()">✕</button></div>
+    <label class="lbl">Papel</label>
+    <select class="fld" style="margin-bottom:.6rem" onchange="ETQ.formato=this.value;localStorage.setItem('p593_etq_formato',this.value);ETQ.saltar=0;pintarEtiquetas()">
+      ${Object.entries(ETQ_FORMATOS).map(([k,x])=>`<option value="${k}" ${k===ETQ.formato?'selected':''}>${x.txt}</option>`).join('')}
+    </select>
+    <div class="row" style="gap:1rem;margin-bottom:.6rem;font-size:13px;flex-wrap:wrap">
+      ${f.mini?'':`<label><input type="checkbox" ${ETQ.precio?'checked':''} onchange="ETQ.precio=this.checked"> Con precio</label>
+      <label><input type="checkbox" ${ETQ.barras?'checked':''} onchange="ETQ.barras=this.checked"> Código de barras (pistola)</label>`}
+      ${por?`<label>Saltar <input type="number" min="0" max="${por-1}" value="${ETQ.saltar}" style="width:52px" class="fld" onchange="ETQ.saltar=Math.max(0,Math.min(${por-1},+this.value||0));pintarEtiquetas()"> ya usadas</label>`:''}
+    </div>
+    <label class="lbl">Agregar prendas</label>
+    <input class="fld" id="etq-buscar" placeholder="🔎 Buscar: polo rojo L, PP-ROJ…" oninput="etqBuscar(this.value)" autocomplete="off">
+    <div id="etq-res" style="margin:.3rem 0 .5rem"></div>
+    <button class="btn btn-ghost" style="width:100%;margin-bottom:.6rem" onclick="etqTodoTienda()">📦 Todo lo que hay en la tienda (${uTienda} prendas)</button>
+    <div style="max-height:34vh;overflow:auto;margin-bottom:.6rem">
+      ${ETQ.items.length?ETQ.items.map((i,ix)=>{ const p=productosCache.find(x=>x.sku===i.sku)||{}; return `<div class="row" style="justify-content:space-between;padding:.35rem 0;border-bottom:1px solid var(--border)">
+        <span style="font-size:13px">${nombreCorto(p)} · ${p.color||''} · <b>${p.talla||''}</b><br><small class="muted">${i.sku}</small></span>
+        <span class="row" style="gap:.3rem"><button class="btn btn-ghost" style="padding:.2rem .6rem" onclick="etqQty(${ix},-1)">−</button><b>${i.n}</b><button class="btn btn-ghost" style="padding:.2rem .6rem" onclick="etqQty(${ix},1)">+</button></span></div>`; }).join('')
+      :'<div class="muted" style="font-size:12px">Busca prendas arriba o toca “Todo lo que hay en la tienda”.</div>'}
+    </div>
+    <button class="btn btn-gold" style="width:100%;padding:.9rem" ${tot?'':'disabled'} onclick="imprimirEtiquetas()">🖨️ Imprimir ${tot} etiqueta${tot===1?'':'s'}${hojas?` · ${hojas} hoja${hojas===1?'':'s'}`:''}</button>
+    <div class="muted" style="font-size:11px;margin-top:.5rem">Al imprimir: escala <b>100 % / tamaño real</b>, márgenes <b>ninguno</b>${f.rollo?` y papel de <b>${f.w}×${f.h} mm</b>`:', papel A4'}. Prueba primero en una hoja normal y ponla encima de la de etiquetas a contraluz.</div>
+    ${ETQ.items.length?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="ETQ.items=[];pintarEtiquetas()">Vaciar lista</button>`:''}`);
+}
+function etqBuscar(q){
+  const el=document.getElementById('etq-res'); if(!el) return;
+  const ts=(q||'').toLowerCase().split(/\s+/).filter(Boolean);
+  if(!ts.length){ el.innerHTML=''; return; }
+  const r=productosCache.filter(p=>{ const s=(p.sku+' '+nombreCorto(p)+' '+p.nombre+' '+(p.color||'')+' '+(p.talla||'')).toLowerCase(); return ts.every(t=>s.includes(t)); }).slice(0,8);
+  el.innerHTML=r.length?r.map(p=>`<div class="prod-pick" style="cursor:pointer" onclick="etqAgregar('${p.sku}')"><div><b>${nombreCorto(p)}</b> · ${p.color||''} · ${p.talla||''}<br><small class="muted">${p.sku} · stock ${Math.max(0,p.stock||0)}</small></div><b style="color:var(--gold)">＋</b></div>`).join(''):'<div class="muted" style="font-size:12px">Nada con eso</div>';
+}
+function etqAgregar(sku){ const x=ETQ.items.find(i=>i.sku===sku); if(x) x.n++; else ETQ.items.push({sku,n:1}); const q=(document.getElementById('etq-buscar')||{}).value||''; pintarEtiquetas(); const b=document.getElementById('etq-buscar'); if(b){ b.value=q; etqBuscar(q); } }
+function etqQty(ix,d){ const x=ETQ.items[ix]; if(!x) return; x.n+=d; if(x.n<=0) ETQ.items.splice(ix,1); pintarEtiquetas(); }
+function etqTodoTienda(){
+  productosCache.filter(p=>(p.stock||0)>0).forEach(p=>{ const x=ETQ.items.find(i=>i.sku===p.sku); if(x) x.n=Math.max(x.n,p.stock); else ETQ.items.push({sku:p.sku,n:p.stock}); });
+  pintarEtiquetas();
+}
+function etqQR(txt){ const q=qrcode(0,'M'); q.addData(txt); q.make(); return q.createSvgTag({cellSize:4, margin:0, scalable:true}); }
+function etqBarras(txt){
+  const s=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  JsBarcode(s, txt, { format:'CODE128', displayValue:false, margin:0, height:40, width:2 });
+  s.setAttribute('preserveAspectRatio','none'); s.setAttribute('viewBox',`0 0 ${s.getAttribute('width')} ${s.getAttribute('height')}`);
+  s.removeAttribute('width'); s.removeAttribute('height'); s.setAttribute('style','width:100%;height:100%;display:block');
+  return s.outerHTML;
+}
+function etqHTML(p, f){
+  const precio = ETQ.precio ? `<div class="pr">${money(p.precio_venta).replace('.',',')}</div>` : '';
+  if(f.mini) return `<div class="et mini"><div class="qr">${etqQR(p.sku)}</div><div class="tx"><div class="nm">${escH(nombreCorto(p))}</div><div class="co">${escH(p.color)}</div><div class="ta">${escH(p.talla)}</div></div></div>`;
+  return `<div class="et"><div class="top"><div class="qr">${etqQR(p.sku)}</div><div class="tx">
+      <div class="br">POLOS593</div><div class="nm">${escH(nombreCorto(p))}</div><div class="co">${escH(p.color)}</div>
+      <div class="ft"><div class="ta">${escH(p.talla)}</div>${precio}</div></div></div>
+    ${ETQ.barras?`<div class="bc">${etqBarras(p.sku)}</div>`:''}<div class="sk">${escH(p.sku)}</div></div>`;
+}
+function imprimirEtiquetas(){
+  if(typeof qrcode==='undefined' || typeof JsBarcode==='undefined'){ toast('Cargando generadores… vuelve a tocar en 2 segundos'); Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]).catch(()=>{}); return; }
+  const f=ETQ_FORMATOS[ETQ.formato];
+  const w=window.open('','_blank'); if(!w){ toast('El navegador bloqueó la ventana: permite ventanas emergentes'); return; }
+  const lista=[]; ETQ.items.forEach(i=>{ const p=productosCache.find(x=>x.sku===i.sku); if(p) for(let k=0;k<i.n;k++) lista.push(p); });
+  let cuerpo='';
+  if(f.rollo) cuerpo=lista.map(p=>`<div class="pag">${etqHTML(p,f)}</div>`).join('');
+  else {
+    const por=f.cols*f.filas, celdas=Array(ETQ.saltar).fill('<div class="et vacia"></div>').concat(lista.map(p=>etqHTML(p,f)));
+    for(let i=0;i<celdas.length;i+=por) cuerpo+=`<div class="hoja">${celdas.slice(i,i+por).join('')}</div>`;
+  }
+  const qrmm = f.mini ? f.h-4 : Math.min(f.h*0.62, f.w*0.36);
+  const css = `
+    @page{ size:${f.rollo?`${f.w}mm ${f.h}mm`:'A4'}; margin:0 }
+    *{box-sizing:border-box;margin:0;padding:0} html,body{background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .hoja{width:210mm;height:297mm;padding:${f.my||0}mm ${f.mx||0}mm;display:grid;grid-template-columns:repeat(${f.cols||1},${f.w}mm);grid-auto-rows:${f.h}mm;page-break-after:always;overflow:hidden}
+    .pag{width:${f.w}mm;height:${f.h}mm;page-break-after:always;overflow:hidden}
+    .et{width:${f.w}mm;height:${f.h}mm;padding:${f.rollo?1.5:2.5}mm ${f.rollo?2:3.5}mm;display:flex;flex-direction:column;overflow:hidden}
+    .top{display:flex;gap:2mm;flex:1;min-height:0}
+    .qr{width:${qrmm}mm;height:${qrmm}mm;flex:none} .qr svg{width:100%;height:100%;display:block}
+    .tx{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.1}
+    .br{font-size:${f.w<45?5:6}pt;letter-spacing:.12em;font-weight:700}
+    .nm{font-size:${f.w<45?6:7.5}pt;font-weight:700;margin-top:.4mm;max-height:2.25em;overflow:hidden}
+    .co{font-size:${f.w<45?6:7.5}pt;margin-top:.3mm;max-height:2.25em;overflow:hidden}
+    .ft{margin-top:auto;display:flex;align-items:baseline;justify-content:space-between;gap:1mm}
+    .ta{font-size:${f.w<45?12:16}pt;font-weight:800;line-height:1;white-space:nowrap} .pr{font-size:${f.w<45?8:10}pt;font-weight:700}
+    .bc{height:${f.rollo?4:5}mm;margin-top:1mm;flex:none} .sk{font-size:${f.w<45?5:6}pt;text-align:center;letter-spacing:.05em;flex:none;margin-top:.3mm}
+    .mini{flex-direction:row;gap:1.2mm;padding:2mm;align-items:center} .mini .nm{font-size:5.5pt} .mini .co{font-size:5.5pt} .mini .ta{font-size:10pt;margin-top:auto}
+    .ayuda{font-size:12px;padding:10px;background:#fffbe6;border-bottom:1px solid #e5c100}
+    @media screen{ body{background:#ddd} .hoja,.pag{background:#fff;margin:10px auto;box-shadow:0 0 4px #888} .et{outline:1px dashed #ccc} }
+    @media print{ .ayuda{display:none} }`;
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Etiquetas Polos593 (${lista.length})</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body>
+    <div class="ayuda">🖨️ ${lista.length} etiquetas · ${f.txt}. Imprime con escala <b>100 %</b> y márgenes <b>ninguno</b>. <button onclick="print()">Imprimir</button></div>${cuerpo}
+    <script>setTimeout(function(){ print(); }, 600);<\/script></body></html>`);
+  w.document.close();
+}
+function etiquetasPedido(id){
+  const its=(window._stockItems||[]).filter(i=>i.pedido_id===id), p=(window._stockCache||[]).find(x=>x.id===id);
+  abrirEtiquetas(its.map(i=>({sku:i.sku,n:i.cantidad})), '🏷️ Etiquetas del stock #'+(p?p.folio:''));
+}
 </script>
 </body>
 </html>

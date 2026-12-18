@@ -140,7 +140,8 @@ td{padding:.5rem .4rem;border-bottom:1px solid var(--border);font-size:13px}
 @media(min-width:600px){.modal-bg{align-items:center}.modal-box{border-radius:16px}}
 .esc-bg{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:400;display:flex;align-items:flex-start;justify-content:center;overflow:auto}
 .esc-box{background:var(--surface);width:100%;max-width:520px;min-height:100%;padding:1rem}
-.esc-cam{width:100%;min-height:220px;background:#000;border-radius:12px;overflow:hidden}
+.esc-cam{width:100%;min-height:220px;background:#000;border-radius:12px;overflow:hidden;outline:0 solid transparent;transition:outline-color .25s}
+.esc-cam.esc-ok{outline:6px solid #22c55e;transition:none} .esc-cam.esc-mal{outline:6px solid #ef4444;transition:none}
 .esc-cam video{width:100%!important;display:block}
 .esc-msg{margin-top:.6rem;padding:.7rem;border:2px solid var(--green);border-radius:10px;font-size:14px;min-height:46px}
 .btn-scan{width:100%;padding:1rem;font-size:16px;margin-bottom:1rem;display:flex;align-items:center;justify-content:center;gap:.5rem}
@@ -2626,11 +2627,32 @@ function productoDeCodigo(cod){
   const m=cod.match(/[?&]sku=([^&]+)/); if(m) cod=decodeURIComponent(m[1]);
   return productosCache.find(p=>p.sku===cod) || productosCache.find(p=>p.sku.toLowerCase()===cod.toLowerCase()) || null;
 }
-let AUDIO_CTX=null;
+// Beep al leer (Homero, 18 dic: en el iPhone no sonaba). El iPhone solo deja sonar si el audio se activa al tocar algo:
+// activarSonido() se llama al tocar «Escanear». audioSession 'playback' = suena aunque el iPhone esté en silencio (Safari 16.4+).
+// Safari no vibra (navigator.vibrate no existe en iPhone): el truco del interruptor (input switch, iOS 18) da un toque háptico; y el recuadro de la cámara destella.
+let AUDIO_CTX=null, HAPTIC=null;
+function activarSonido(){
+  try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
+  try{ AUDIO_CTX=AUDIO_CTX||new (window.AudioContext||window.webkitAudioContext)();
+    if(AUDIO_CTX.state!=='running') AUDIO_CTX.resume();
+    const b=AUDIO_CTX.createBuffer(1,1,22050), src=AUDIO_CTX.createBufferSource(); src.buffer=b; src.connect(AUDIO_CTX.destination); src.start(0); }catch(e){}
+}
+// Primer toque en cualquier parte también activa el sonido (para la pistola lectora, que no abre la cámara).
+document.addEventListener('pointerdown',()=>activarSonido(),{once:true,capture:true});
+function vibrar(ok){
+  if(navigator.vibrate){ navigator.vibrate(ok?80:[90,60,90]); return; }
+  try{ if(!HAPTIC){ HAPTIC=document.createElement('label'); HAPTIC.style.cssText='position:fixed;left:-99px;top:0;opacity:0;pointer-events:none';
+      HAPTIC.innerHTML='<input type="checkbox" switch>'; document.body.appendChild(HAPTIC); }
+    HAPTIC.click(); if(!ok) setTimeout(()=>HAPTIC.click(),150); }catch(e){}
+}
 function pitido(ok){
-  try{ AUDIO_CTX=AUDIO_CTX||new (window.AudioContext||window.webkitAudioContext)(); const o=AUDIO_CTX.createOscillator(), g=AUDIO_CTX.createGain();
-    o.frequency.value=ok?1500:300; g.gain.value=.15; o.connect(g); g.connect(AUDIO_CTX.destination); o.start(); o.stop(AUDIO_CTX.currentTime+(ok?.09:.35)); }catch(e){}
-  if(navigator.vibrate) navigator.vibrate(ok?60:[80,60,80]);
+  try{ AUDIO_CTX=AUDIO_CTX||new (window.AudioContext||window.webkitAudioContext)(); if(AUDIO_CTX.state!=='running') AUDIO_CTX.resume();
+    const t=AUDIO_CTX.currentTime, tono=(f,ini,dur)=>{ const o=AUDIO_CTX.createOscillator(), g=AUDIO_CTX.createGain(); o.type='square'; o.frequency.value=f;
+      g.gain.setValueAtTime(.0001,t+ini); g.gain.exponentialRampToValueAtTime(.35,t+ini+.01); g.gain.setValueAtTime(.35,t+ini+dur-.02); g.gain.exponentialRampToValueAtTime(.0001,t+ini+dur);
+      o.connect(g); g.connect(AUDIO_CTX.destination); o.start(t+ini); o.stop(t+ini+dur+.02); };
+    if(ok) tono(2000,0,.12); else { tono(320,0,.18); tono(320,.26,.18); } }catch(e){}
+  vibrar(ok);
+  const cam=document.getElementById('esc-cam'); if(cam){ cam.classList.remove('esc-ok','esc-mal'); void cam.offsetWidth; cam.classList.add(ok?'esc-ok':'esc-mal'); clearTimeout(cam._t); cam._t=setTimeout(()=>cam.classList.remove('esc-ok','esc-mal'),350); }
 }
 // Mete la prenda escaneada al carrito. Devuelve el producto o null.
 function escaneado(cod){
@@ -2654,6 +2676,7 @@ function escMsg(html, error){
   ls.innerHTML = cart.length ? cart.slice().reverse().map(c=>`<div class="row" style="justify-content:space-between;padding:.35rem 0;border-bottom:1px solid var(--border)"><span style="font-size:13px">${nombreCorto(c)} · ${c.color||''} · <b>${c.talla||''}</b></span><span class="row" style="gap:.3rem"><button class="btn btn-ghost" style="padding:.2rem .6rem" onclick="chgQty('${c.sku}',-1);escMsg(document.getElementById('esc-msg').innerHTML)">−</button><b>${c.cantidad}</b><button class="btn btn-ghost" style="padding:.2rem .6rem" onclick="chgQty('${c.sku}',1);escMsg(document.getElementById('esc-msg').innerHTML)">+</button></span></div>`).join('') : '<div class="muted" style="font-size:12px;padding:.4rem 0">Aún no escaneas nada</div>';
 }
 async function abrirEscaner(){
+  activarSonido();
   if(document.getElementById('esc-bg')) return;
   const bg=document.createElement('div'); bg.id='esc-bg'; bg.className='esc-bg';
   bg.innerHTML=`<div class="esc-box">

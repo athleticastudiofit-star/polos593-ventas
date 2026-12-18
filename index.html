@@ -2748,7 +2748,8 @@ function pintarEtiquetas(){
       :'<div class="muted" style="font-size:12px">Busca prendas arriba o toca “Todo lo que hay en la tienda”.</div>'}
     </div>
     <button class="btn btn-gold" style="width:100%;padding:.9rem" ${tot?'':'disabled'} onclick="imprimirEtiquetas()">🖨️ Imprimir ${tot} etiqueta${tot===1?'':'s'}${hojas?` · ${hojas} hoja${hojas===1?'':'s'}`:''}</button>
-    ${f.dibujo?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.8rem" ${tot?'':'disabled'} onclick="compartirEtiquetas()">📲 Mandar a la app de la impresora (celular)</button>
+    ${f.dibujo?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.8rem" ${tot?'':'disabled'} onclick="etqThermer()">🖨️ Imprimir directo en Thermer (iPhone)</button>
+    <button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.8rem" ${tot?'':'disabled'} onclick="compartirEtiquetas()">📲 Mandar a la app de la impresora (compartir)</button>
     <div style="margin-top:.5rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:12px">
       <b>Ajuste del rollo</b> (si las etiquetas se montan o salen corridas)
       <div class="row" style="gap:.8rem;margin-top:.35rem;flex-wrap:wrap">
@@ -2819,20 +2820,30 @@ function etqDibujo(p, f, Y){
 }
 const LIB_PDF='https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
 // Para el celular: una tira continua PNG (hasta 40 etiquetas por tira) a 384 puntos de ancho. Se comparte a la app de la impresora o se descarga.
-async function compartirEtiquetas(){
-  try{ await Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]); }catch(e){ toast('No cargaron los códigos: revisa el internet'); return; }
+// Tiras continuas de hasta 40 etiquetas (el iPhone no dibuja imágenes más altas). Sin páginas: así la app no mete avances entre etiquetas.
+async function etqTiras(){
+  try{ await Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]); }catch(e){ toast('No cargaron los códigos: revisa el internet'); return []; }
   const f=ETQ_FORMATOS[ETQ.formato], lista=[];
   ETQ.items.forEach(i=>{ const p=productosCache.find(y=>y.sku===i.sku); if(p) for(let k=0;k<i.n;k++) lista.push(p); });
-  if(!lista.length) return;
-  // Tiras continuas de hasta 40 etiquetas (el iPhone no dibuja imágenes más altas). Sin páginas: así la app no mete avances entre etiquetas.
-  const PX=8, paso=ETQ.paso*PX, dy=Math.round(ETQ.ajuste*PX), files=[], hechas={};
+  const PX=8, paso=ETQ.paso*PX, dy=Math.round(ETQ.ajuste*PX), tiras=[], hechas={};
   for(let t=0;t<lista.length;t+=40){
     const parte=lista.slice(t,t+40), c=document.createElement('canvas'); c.width=(f.iw||f.w)*PX; c.height=Math.round(parte.length*paso);
     const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
     parte.forEach((p,i)=>{ hechas[p.sku]=hechas[p.sku]||etqDibujo(p,f,2); x.drawImage(hechas[p.sku],0,Math.round(i*paso)+dy); });
-    const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));
-    files.push(new File([blob],`etiquetas-${t+1}-a-${t+parte.length}.png`,{type:'image/png'}));
+    tiras.push({c, nombre:`etiquetas-${t+1}-a-${t+parte.length}.png`});
   }
+  return tiras;
+}
+// Thermer (app de Homero en el iPhone, 18 dic): esquema thermer://?data=<JSON> con entradas {"0":{type:1,align:0,base64Image:…}} (github.com/tussharmate/ios-thermer-custom-schema).
+async function etqThermer(){
+  const tiras=await etqTiras(); if(!tiras.length) return;
+  const entradas={}; tiras.forEach((t,i)=>{ entradas[i]={type:1, align:0, base64Image:t.c.toDataURL('image/png').split(',')[1]}; });
+  location.href='thermer://?data='+encodeURIComponent(JSON.stringify(entradas));
+}
+async function compartirEtiquetas(){
+  const tiras=await etqTiras(); if(!tiras.length) return;
+  const files=[];
+  for(const t of tiras){ const blob=await new Promise(ok=>t.c.toBlob(ok,'image/png')); files.push(new File([blob],t.nombre,{type:'image/png'})); }
   const file=files[0];
   if(files.length>1 && navigator.canShare && navigator.canShare({files}) && /Android|iPhone|iPad/i.test(navigator.userAgent)){ try{ await navigator.share({files,title:'Etiquetas Polos593'}); return; }catch(e){ if(e.name==='AbortError') return; } }
   if(files.length>1){ files.forEach((fl,i)=>setTimeout(()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(fl); a.download=fl.name; a.click(); },i*400)); toast('Descargadas '+files.length+' tiras: ábrelas con la app de la impresora'); return; }

@@ -2711,11 +2711,12 @@ let ETQ={ items:[], formato:'rollo51', precio:true, barras:true, saltar:0 };
 // Impresora de tickets (modo ESC) no ve los cortes del rollo: se manda UNA tira continua con las etiquetas cada `paso` mm (etiqueta 25 + espacio ~3).
 // `ajuste` corre todo hacia abajo (+) o arriba (−) en mm. Foto de Homero 18 dic: con un PDF por etiqueta cada una avanzaba distinto y se montaban.
 // 18 dic (2.ª foto): con 28 mm cada etiqueta bajaba ~0,13 mm → paso 27,875 (223 puntos). Claves nuevas (…2) para no arrastrar el 28 guardado.
-ETQ.paso=+localStorage.getItem('p593_etq_paso2')||27.875; ETQ.ajuste=+localStorage.getItem('p593_etq_ajuste2')||0;
+// 18 dic (4.ª foto, 15 seguidas): con 27,875 cada etiqueta bajaba ~0,32 mm (4,5 mm en 15) → 27,5 (220 puntos). Clave nueva paso3.
+ETQ.paso=+localStorage.getItem('p593_etq_paso3')||27.5; ETQ.ajuste=+localStorage.getItem('p593_etq_ajuste2')||0;
 // 18 dic (3.ª foto): al terminar, Thermer/la impresora avanza ~4,5 mm solo y la impresión siguiente sale corrida. La tira se acorta ese tanto al final
 // (el último tramo es espacio en blanco) para que tira + avance = etiquetas exactas y el rollo quede siempre en el mismo punto.
 ETQ.avance=localStorage.getItem('p593_etq_avance2')!=null?+localStorage.getItem('p593_etq_avance2'):4.5;
-function etqSet(k,v){ v=Math.round((+v||0)*8)/8; if(k==='paso') v=Math.max(20,Math.min(40,v||27.875)); else if(k==='avance') v=Math.max(0,Math.min(8,v)); else v=Math.max(-15,Math.min(15,v)); ETQ[k]=v; localStorage.setItem('p593_etq_'+k+'2',v); }
+function etqSet(k,v){ v=Math.round((+v||0)*8)/8; if(k==='paso') v=Math.max(20,Math.min(40,v||27.5)); else if(k==='avance') v=Math.max(0,Math.min(8,v)); else v=Math.max(-15,Math.min(15,v)); ETQ[k]=v; localStorage.setItem('p593_etq_'+k+(k==='paso'?'3':'2'),v); }
 async function abrirEtiquetas(items, titulo){
   if(!productosCache.length) await loadProductos();
   ETQ.items=(items||[]).filter(i=>i.n>0 && productosCache.some(p=>p.sku===i.sku));

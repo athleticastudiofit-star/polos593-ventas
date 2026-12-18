@@ -2708,6 +2708,10 @@ const ETQ_FORMATOS={
   rollo60:{txt:'Etiqueta 60×40 mm', w:60, h:40, rollo:true}
 };
 let ETQ={ items:[], formato:'rollo51', precio:true, barras:true, saltar:0 };
+// Impresora de tickets (modo ESC) no ve los cortes del rollo: se manda UNA tira continua con las etiquetas cada `paso` mm (etiqueta 25 + espacio ~3).
+// `ajuste` corre todo hacia abajo (+) o arriba (−) en mm. Foto de Homero 18 dic: con un PDF por etiqueta cada una avanzaba distinto y se montaban.
+ETQ.paso=+localStorage.getItem('p593_etq_paso')||28; ETQ.ajuste=+localStorage.getItem('p593_etq_ajuste')||0;
+function etqSet(k,v){ v=Math.round((+v||0)*2)/2; if(k==='paso') v=Math.max(20,Math.min(40,v||28)); else v=Math.max(-15,Math.min(15,v)); ETQ[k]=v; localStorage.setItem('p593_etq_'+k,v); }
 async function abrirEtiquetas(items, titulo){
   if(!productosCache.length) await loadProductos();
   ETQ.items=(items||[]).filter(i=>i.n>0 && productosCache.some(p=>p.sku===i.sku));
@@ -2743,7 +2747,15 @@ function pintarEtiquetas(){
       :'<div class="muted" style="font-size:12px">Busca prendas arriba o toca “Todo lo que hay en la tienda”.</div>'}
     </div>
     <button class="btn btn-gold" style="width:100%;padding:.9rem" ${tot?'':'disabled'} onclick="imprimirEtiquetas()">🖨️ Imprimir ${tot} etiqueta${tot===1?'':'s'}${hojas?` · ${hojas} hoja${hojas===1?'':'s'}`:''}</button>
-    ${f.dibujo?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.8rem" ${tot?'':'disabled'} onclick="compartirEtiquetas()">📲 Mandar a la app de la impresora (celular)</button>`:''}
+    ${f.dibujo?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.8rem" ${tot?'':'disabled'} onclick="compartirEtiquetas()">📲 Mandar a la app de la impresora (celular)</button>
+    <div style="margin-top:.5rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:12px">
+      <b>Ajuste del rollo</b> (si las etiquetas se montan o salen corridas)
+      <div class="row" style="gap:.8rem;margin-top:.35rem;flex-wrap:wrap">
+        <label>Etiqueta + espacio <input type="number" step="0.5" min="20" max="40" value="${ETQ.paso}" class="fld" style="width:64px;display:inline-block" onchange="etqSet('paso',this.value);this.value=ETQ.paso"> mm</label>
+        <label>Mover <input type="number" step="0.5" min="-15" max="15" value="${ETQ.ajuste}" class="fld" style="width:64px;display:inline-block" onchange="etqSet('ajuste',this.value);this.value=ETQ.ajuste"> mm</label>
+      </div>
+      <div class="muted" style="margin-top:.3rem">Si de una etiqueta a la siguiente se van subiendo, aumenta «Etiqueta + espacio»; si se van bajando, disminúyelo. Si todas salen igual de corridas, usa «Mover»: + baja, − sube.</div>
+    </div>`:''}
     <div class="muted" style="font-size:11px;margin-top:.5rem">Al imprimir: escala <b>100 % / tamaño real</b>, márgenes <b>ninguno</b> y papel de <b>${f.w}×${f.h} mm</b> (el tamaño del rollo de tu impresora). Imprime una sola primero para probar.</div>
     ${ETQ.items.length?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="ETQ.items=[];pintarEtiquetas()">Vaciar lista</button>`:''}`);
 }
@@ -2801,20 +2813,24 @@ function etqDibujo(p, f){
   return c;
 }
 const LIB_PDF='https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
-// Para el celular: 1 etiqueta sale como imagen; varias, como PDF con una página por etiqueta. Se comparte a la app de la impresora o se descarga.
+// Para el celular: una tira continua PNG (hasta 40 etiquetas por tira) a 384 puntos de ancho. Se comparte a la app de la impresora o se descarga.
 async function compartirEtiquetas(){
   try{ await Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]); }catch(e){ toast('No cargaron los códigos: revisa el internet'); return; }
   const f=ETQ_FORMATOS[ETQ.formato], lista=[];
   ETQ.items.forEach(i=>{ const p=productosCache.find(y=>y.sku===i.sku); if(p) for(let k=0;k<i.n;k++) lista.push(p); });
   if(!lista.length) return;
-  let file;
-  if(lista.length===1){ const b=await new Promise(ok=>etqDibujo(lista[0],f).toBlob(ok,'image/png')); file=new File([b],`etiqueta-${lista[0].sku}.png`,{type:'image/png'}); }
-  else{
-    try{ await cargarJS(LIB_PDF); }catch(e){ toast('No cargó el generador de PDF: revisa el internet'); return; }
-    const iw=f.iw||f.w, doc=new jspdf.jsPDF({unit:'mm',format:[iw,f.h],orientation:'landscape',compress:true}), hechas={};
-    lista.forEach((p,i)=>{ if(i) doc.addPage([iw,f.h],'landscape'); hechas[p.sku]=hechas[p.sku]||etqDibujo(p,f).toDataURL('image/png'); doc.addImage(hechas[p.sku],'PNG',0,0,iw,f.h,p.sku); });
-    file=new File([doc.output('blob')],`etiquetas-${lista.length}.pdf`,{type:'application/pdf'});
+  // Tiras continuas de hasta 40 etiquetas (el iPhone no dibuja imágenes más altas). Sin páginas: así la app no mete avances entre etiquetas.
+  const PX=8, paso=ETQ.paso*PX, dy=Math.round(ETQ.ajuste*PX), files=[], hechas={};
+  for(let t=0;t<lista.length;t+=40){
+    const parte=lista.slice(t,t+40), c=document.createElement('canvas'); c.width=(f.iw||f.w)*PX; c.height=Math.round(parte.length*paso);
+    const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
+    parte.forEach((p,i)=>{ hechas[p.sku]=hechas[p.sku]||etqDibujo(p,f); x.drawImage(hechas[p.sku],0,Math.round(i*paso)+dy); });
+    const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));
+    files.push(new File([blob],`etiquetas-${t+1}-a-${t+parte.length}.png`,{type:'image/png'}));
   }
+  const file=files[0];
+  if(files.length>1 && navigator.canShare && navigator.canShare({files}) && /Android|iPhone|iPad/i.test(navigator.userAgent)){ try{ await navigator.share({files,title:'Etiquetas Polos593'}); return; }catch(e){ if(e.name==='AbortError') return; } }
+  if(files.length>1){ files.forEach((fl,i)=>setTimeout(()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(fl); a.download=fl.name; a.click(); },i*400)); toast('Descargadas '+files.length+' tiras: ábrelas con la app de la impresora'); return; }
   if(navigator.canShare && navigator.canShare({files:[file]}) && /Android|iPhone|iPad/i.test(navigator.userAgent)){ try{ await navigator.share({files:[file],title:'Etiquetas Polos593'}); return; }catch(e){ if(e.name==='AbortError') return; } }
   const a=document.createElement('a'); a.href=URL.createObjectURL(file); a.download=file.name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),60000); toast('Descargado: ábrelo con la app de la impresora');
 }

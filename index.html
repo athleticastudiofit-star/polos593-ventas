@@ -2710,8 +2710,9 @@ const ETQ_FORMATOS={
 let ETQ={ items:[], formato:'rollo51', precio:true, barras:true, saltar:0 };
 // Impresora de tickets (modo ESC) no ve los cortes del rollo: se manda UNA tira continua con las etiquetas cada `paso` mm (etiqueta 25 + espacio ~3).
 // `ajuste` corre todo hacia abajo (+) o arriba (−) en mm. Foto de Homero 18 dic: con un PDF por etiqueta cada una avanzaba distinto y se montaban.
-ETQ.paso=+localStorage.getItem('p593_etq_paso')||28; ETQ.ajuste=+localStorage.getItem('p593_etq_ajuste')||0;
-function etqSet(k,v){ v=Math.round((+v||0)*2)/2; if(k==='paso') v=Math.max(20,Math.min(40,v||28)); else v=Math.max(-15,Math.min(15,v)); ETQ[k]=v; localStorage.setItem('p593_etq_'+k,v); }
+// 18 dic (2.ª foto): con 28 mm cada etiqueta bajaba ~0,13 mm → paso 27,875 (223 puntos). Claves nuevas (…2) para no arrastrar el 28 guardado.
+ETQ.paso=+localStorage.getItem('p593_etq_paso2')||27.875; ETQ.ajuste=+localStorage.getItem('p593_etq_ajuste2')||0;
+function etqSet(k,v){ v=Math.round((+v||0)*8)/8; if(k==='paso') v=Math.max(20,Math.min(40,v||27.875)); else v=Math.max(-15,Math.min(15,v)); ETQ[k]=v; localStorage.setItem('p593_etq_'+k+'2',v); }
 async function abrirEtiquetas(items, titulo){
   if(!productosCache.length) await loadProductos();
   ETQ.items=(items||[]).filter(i=>i.n>0 && productosCache.some(p=>p.sku===i.sku));
@@ -2751,10 +2752,10 @@ function pintarEtiquetas(){
     <div style="margin-top:.5rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:12px">
       <b>Ajuste del rollo</b> (si las etiquetas se montan o salen corridas)
       <div class="row" style="gap:.8rem;margin-top:.35rem;flex-wrap:wrap">
-        <label>Etiqueta + espacio <input type="number" step="0.5" min="20" max="40" value="${ETQ.paso}" class="fld" style="width:64px;display:inline-block" onchange="etqSet('paso',this.value);this.value=ETQ.paso"> mm</label>
+        <label>Etiqueta + espacio <input type="number" step="0.1" min="20" max="40" value="${ETQ.paso}" class="fld" style="width:64px;display:inline-block" onchange="etqSet('paso',this.value);this.value=ETQ.paso"> mm</label>
         <label>Mover <input type="number" step="0.5" min="-15" max="15" value="${ETQ.ajuste}" class="fld" style="width:64px;display:inline-block" onchange="etqSet('ajuste',this.value);this.value=ETQ.ajuste"> mm</label>
       </div>
-      <div class="muted" style="margin-top:.3rem">Si de una etiqueta a la siguiente se van subiendo, aumenta «Etiqueta + espacio»; si se van bajando, disminúyelo. Si todas salen igual de corridas, usa «Mover»: + baja, − sube.</div>
+      <div class="muted" style="margin-top:.3rem">Si de una etiqueta a la siguiente se van subiendo, aumenta «Etiqueta + espacio» de a 0,1; si se van bajando, disminúyelo de a 0,1. Si todas salen igual de corridas, usa «Mover»: + baja, − sube.</div>
     </div>`:''}
     <div class="muted" style="font-size:11px;margin-top:.5rem">Al imprimir: escala <b>100 % / tamaño real</b>, márgenes <b>ninguno</b> y papel de <b>${f.w}×${f.h} mm</b> (el tamaño del rollo de tu impresora). Imprime una sola primero para probar.</div>
     ${ETQ.items.length?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="ETQ.items=[];pintarEtiquetas()">Vaciar lista</button>`:''}`);
@@ -2789,7 +2790,10 @@ function etqHTML(p, f){
     ${ETQ.barras?`<div class="bc">${etqBarras(p.sku)}</div>`:''}<div class="sk">${escH(p.sku)}</div></div>`;
 }
 // Dibuja la etiqueta a 8 puntos por mm (203 dpi), en blanco y negro puro: cada cuadrito del QR cae en puntos enteros de la térmica.
-function etqDibujo(p, f){
+// Y = dónde arranca el contenido (puntos). El contenido mide ~148 puntos (18,5 mm) para que sobre margen si el rollo se corre.
+// Tira del celular: Y=2, porque la impresora arranca ~3,2 mm dentro de la etiqueta (medido en la foto de Homero, 18 dic).
+function etqDibujo(p, f, Y){
+  if(Y==null) Y=Math.round((f.h*8-148)/2);
   const W=(f.iw||f.w)*8, H=f.h*8, c=document.createElement('canvas'); c.width=W; c.height=H;
   const x=c.getContext('2d',{willReadFrequently:true}); x.fillStyle='#fff'; x.fillRect(0,0,W,H); x.fillStyle='#000'; x.textBaseline='alphabetic';
   const fuente=(px,b)=>{ x.font=`${b||700} ${px}px Arial, Helvetica, sans-serif`; };
@@ -2799,16 +2803,17 @@ function etqDibujo(p, f){
   let bits=''; try{ const o={}; JsBarcode(o,p.sku,{format:'CODE128'}); bits=o.encodings.map(e=>e.data).join(''); }catch(e){}
   const g=bits?Math.min(3,Math.floor((W-2*M-8)/bits.length)):0, conBarras=g>=2;
   let tx=M;
-  if(!conBarras){ const qr=qrcode(0,'M'); qr.addData(p.sku); qr.make(); const n=qr.getModuleCount(), k=Math.floor(150/n); tx=M+n*k+14;
-    for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(qr.isDark(i,j)) x.fillRect(M+j*k,14+i*k,k,k); }
-  const tw=W-tx-M, base=conBarras?108:160;
-  x.fillText(entra(nombreCorto(p),28,16,tw),tx,36);
-  x.fillText(entra(p.color||'',22,14,tw),tx,62);
+  if(!conBarras){ const qr=qrcode(0,'M'); qr.addData(p.sku); qr.make(); const n=qr.getModuleCount(), k=Math.floor(146/n); tx=M+n*k+14;
+    for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(qr.isDark(i,j)) x.fillRect(M+j*k,Y+i*k,k,k); }
+  const tw=W-tx-M, base=Y+(conBarras?80:140);
+  x.fillText(entra(nombreCorto(p),26,16,tw),tx,Y+20);
+  x.fillText(entra(p.color||'',20,14,tw),tx,Y+43);
   let libre=tw;
-  if(ETQ.precio && +p.precio_venta>0){ const t=money(p.precio_venta).replace('.',','); fuente(conBarras?34:26); const a=x.measureText(t).width; x.fillText(t,W-M-a,base); libre-=a+10; }
-  x.fillText(entra(p.talla||'',44,16,libre),tx,base);
-  if(conBarras){ const x0=Math.round((W-bits.length*g)/2); for(let i=0;i<bits.length;i++) if(bits[i]==='1') x.fillRect(x0+i*g,118,g,54); }
-  fuente(16); x.textAlign='center'; x.fillText(p.sku,W/2,H-10); x.textAlign='left';
+  if(ETQ.precio && +p.precio_venta>0){ const t=money(p.precio_venta).replace('.',','); fuente(conBarras?32:26); const a=x.measureText(t).width; x.fillText(t,W-M-a,base); libre-=a+10; }
+  x.fillText(entra(p.talla||'',40,16,libre),tx,base);
+  if(conBarras){ const x0=Math.round((W-bits.length*g)/2); for(let i=0;i<bits.length;i++) if(bits[i]==='1') x.fillRect(x0+i*g,Y+88,g,44); }
+  if(conBarras){ fuente(15); x.textAlign='center'; x.fillText(p.sku,W/2,Y+146); x.textAlign='left'; }
+  else x.fillText(entra(p.sku,15,11,tw),tx,Y+68);
   const d=x.getImageData(0,0,W,H); for(let i=0;i<d.data.length;i+=4){ const v=d.data[i]<140?0:255; d.data[i]=d.data[i+1]=d.data[i+2]=v; d.data[i+3]=255; } x.putImageData(d,0,0);
   return c;
 }
@@ -2824,7 +2829,7 @@ async function compartirEtiquetas(){
   for(let t=0;t<lista.length;t+=40){
     const parte=lista.slice(t,t+40), c=document.createElement('canvas'); c.width=(f.iw||f.w)*PX; c.height=Math.round(parte.length*paso);
     const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
-    parte.forEach((p,i)=>{ hechas[p.sku]=hechas[p.sku]||etqDibujo(p,f); x.drawImage(hechas[p.sku],0,Math.round(i*paso)+dy); });
+    parte.forEach((p,i)=>{ hechas[p.sku]=hechas[p.sku]||etqDibujo(p,f,2); x.drawImage(hechas[p.sku],0,Math.round(i*paso)+dy); });
     const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));
     files.push(new File([blob],`etiquetas-${t+1}-a-${t+parte.length}.png`,{type:'image/png'}));
   }

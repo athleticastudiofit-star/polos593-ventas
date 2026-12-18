@@ -2650,7 +2650,8 @@ function pitido(ok){
     const t=AUDIO_CTX.currentTime, tono=(f,ini,dur)=>{ const o=AUDIO_CTX.createOscillator(), g=AUDIO_CTX.createGain(); o.type='square'; o.frequency.value=f;
       g.gain.setValueAtTime(.0001,t+ini); g.gain.exponentialRampToValueAtTime(.35,t+ini+.01); g.gain.setValueAtTime(.35,t+ini+dur-.02); g.gain.exponentialRampToValueAtTime(.0001,t+ini+dur);
       o.connect(g); g.connect(AUDIO_CTX.destination); o.start(t+ini); o.stop(t+ini+dur+.02); };
-    if(ok) tono(2000,0,.12); else { tono(320,0,.18); tono(320,.26,.18); } }catch(e){}
+    // Homero 18 dic: un solo «tic» agudo y corto, como el de las pistolas lectoras.
+    if(ok) tono(3400,0,.06); else { tono(320,0,.18); tono(320,.26,.18); } }catch(e){}
   vibrar(ok);
   const cam=document.getElementById('esc-cam'); if(cam){ cam.classList.remove('esc-ok','esc-mal'); void cam.offsetWidth; cam.classList.add(ok?'esc-ok':'esc-mal'); clearTimeout(cam._t); cam._t=setTimeout(()=>cam.classList.remove('esc-ok','esc-mal'),350); }
 }

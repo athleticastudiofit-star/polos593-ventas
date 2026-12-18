@@ -505,6 +505,7 @@ function fotoPath(tipo,color){
   if(tipo==='polo_tommy_mujer') return ['Azul Marino','Coral','Celeste','Verde Oliva','Verde','Rojo','Blanco','Negro','Rosado','Amarillo'].includes(color)?`tommy/polo-tommy-m-${slugColor(color)}`:null;
   if(tipo==='polo_lacoste'){ const n=FOTO_LC[color]; return n?`polo-lc-${n}`:null; }
   if(tipo==='perfume'){ const p=productosCache.find(x=>x.tipo==='perfume'&&x.color===color); return p?`perfumes/perfume-${p.sku.slice(3)}-1`:null; }
+  if(tipo==='gorra_jinete'){ const g3={'Blanco':'blanco','Crema':'crema','Rosado':'rosado','Rosa prelavada':'rosa-prelavada','Verde':'verde','Verde prelavada':'verde-prelavada','Azul logo rojo':'azul-logo-rojo','Azul prelavada':'azul-prelavada','Beige oso':'beige-oso','Café prelavada oso':'cafe-prelavada-oso','Negra prelavada oso':'negra-prelavada-oso','Verde prelavada oso':'verde-prelavada-oso','Azul marino oso':'azul-oso'}[color]; if(g3) return `gorras/v3/gorra-${g3}-1`; } /* 14 dic 2026: fotos v3 */
   if(tipo==='gorra_jinete'){ const g={'Verde':'verde','Azul':'azul','Crema':'crema','Blanco':'blanco','Lila':'lila','Rosado':'rosado','Celeste':'celeste','Verde salvia':'salvia','Gris':'gris','Negro':'negro','Verde prelavada':'verde-prelavada'}[color]; if(g) return `gorras/v2/gorra-${g}-1`;
     const o={'Vino':'vino','Café osito':'cafe','Celeste osito':'celeste','Gris osito':'gris','Beige':'beige','Rojo':'v2/gorra-rojo','Azul osito':'azul','Azul logo rojo':'v2/gorra-azul-logo-rojo','Café logo beige':'v2/gorra-cafe-logo-beige','Verde oscuro logo rojo':'v2/gorra-verde-oscuro-logo-rojo'}[color];
     return o ? (o.startsWith('v2/')?`gorras/${o}-1`:`gorras/gorra-${o}-1`) : null; }
@@ -802,14 +803,22 @@ function promoCalc(){
   });
   // Gorras y medias: arma la combinación más barata para el cliente (igual que la tienda)
   const gs=uds.filter(u=>u.tipo===PROMO_GORRA.tipo), ms=uds.filter(u=>u.tipo===PROMO_MEDIAS.tipo);
-  const pG=gs.length?gs[0].precio:15, pM=ms.length?ms[0].precio:8;
-  const costo=k=>{ const g=gs.length-k, m=ms.length-k; return k*PROMO_KIT+Math.floor(g/3)*PROMO_GORRA.tres+(g%3)*pG+Math.floor(m/3)*PROMO_MEDIAS.tres+(m%3)*pM; };
-  let kits=0; for(let k=1;k<=Math.min(gs.length,ms.length);k++) if(costo(k)<costo(kits)) kits=k;
-  if(costo(kits) < gs.length*pG+ms.length*pM - 0.001){
-    for(let k=0;k<kits;k++){ const [vg,vm]=repartir(PROMO_KIT,[gs[k].precio,ms[k].precio]); gs[k].precio=vg; ms[k].precio=vm; }
-    const gr=gs.slice(kits), mr=ms.slice(kits), tg=Math.floor(gr.length/3), tm=Math.floor(mr.length/3);
-    for(let t=0;t<tg;t++) repartir(PROMO_GORRA.tres,[1,1,1]).forEach((v,i)=>{ gr[t*3+i].precio=v; });
-    for(let t=0;t<tm;t++) repartir(PROMO_MEDIAS.tres,[1,1,1]).forEach((v,i)=>{ mr[t*3+i].precio=v; });
+  // 14 dic 2026: precio por color (algunas gorras $12, medias vino $6). Combos y kits toman las más caras;
+  // sueltas quedan las más baratas; un combo solo se aplica si sale más barato que sumar las prendas.
+  gs.sort((x,y)=>y.precio-x.precio); ms.sort((x,y)=>y.precio-x.precio);
+  const sp=a=>a.reduce((x,u)=>x+u.precio,0);
+  const plan=k=>{ let c=0; const kitsOk=[], g3Ok=[], m3Ok=[];
+    for(let j=0;j<k;j++){ const x=gs[j].precio+ms[j].precio; if(PROMO_KIT<x){c+=PROMO_KIT;kitsOk.push(j);} else c+=x; }
+    const gr=gs.slice(k), mr=ms.slice(k), tg=Math.floor(gr.length/3), tm=Math.floor(mr.length/3);
+    for(let t=0;t<tg;t++){ const x=sp(gr.slice(3*t,3*t+3)); if(PROMO_GORRA.tres<x){c+=PROMO_GORRA.tres;g3Ok.push(t);} else c+=x; }
+    for(let t=0;t<tm;t++){ const x=sp(mr.slice(3*t,3*t+3)); if(PROMO_MEDIAS.tres<x){c+=PROMO_MEDIAS.tres;m3Ok.push(t);} else c+=x; }
+    return {c:c+sp(gr.slice(tg*3))+sp(mr.slice(tm*3)), kitsOk, g3Ok, m3Ok, gr, mr}; };
+  let best=plan(0); for(let k=1;k<=Math.min(gs.length,ms.length);k++){ const pl=plan(k); if(pl.c<best.c-0.001) best=pl; }
+  if(best.c < sp(gs)+sp(ms) - 0.001){
+    best.kitsOk.forEach(k=>{ const [vg,vm]=repartir(PROMO_KIT,[gs[k].precio,ms[k].precio]); gs[k].precio=vg; ms[k].precio=vm; });
+    best.g3Ok.forEach(t=>{ const tr=best.gr.slice(3*t,3*t+3); repartir(PROMO_GORRA.tres,tr.map(u=>u.precio)).forEach((v,i)=>{ tr[i].precio=v; }); });
+    best.m3Ok.forEach(t=>{ const tr=best.mr.slice(3*t,3*t+3); repartir(PROMO_MEDIAS.tres,tr.map(u=>u.precio)).forEach((v,i)=>{ tr[i].precio=v; }); });
+    const kits=best.kitsOk.length, tg=best.g3Ok.length, tm=best.m3Ok.length;
     if(kits) promos.push('Kit gorra + medias por $20'+(kits>1?' ×'+kits:''));
     if(tg) promos.push('3 gorras por $39'+(tg>1?' ×'+tg:''));
     if(tm) promos.push('3 pares de medias por $20'+(tm>1?' ×'+tm:''));
@@ -2634,7 +2643,7 @@ function escaneado(cod){
   if(!document.getElementById('esc-bg')) toast('✓ '+nombreCorto(p)+' '+(p.color||'')+' '+(p.talla||''));
   return p;
 }
-const nombreCorto = p => (p.nombre||'').replace('Liquidación · ','Liq. ').replace('Camisa Manga Larga','Camisa').replace('Polo Piqué','Polo').replace('Polo Ralph Lauren','RL').replace('Ralph Lauren','RL').replace('Polo RL','RL').replace('Tommy Hilfiger','Tommy').replace('Cuello Redondo','redonda').replace(/ +/g,' ').trim();
+const nombreCorto = p => (p.nombre||'').replace('Liquidación · ','Liq. ').replace('Camisa Manga Larga','Camisa').replace('Polo Ralph Lauren','RL').replace('Ralph Lauren','RL').replace('Polo RL','RL').replace('Polo Piqué','Polo').replace('Tommy Hilfiger','Tommy').replace('Cuello Redondo','redonda').replace(/ +/g,' ').trim();
 
 // ── Escáner con la cámara ──
 let ESC=null, ESC_ULT={cod:'',t:0};
@@ -2693,16 +2702,17 @@ document.addEventListener('keydown', ev=>{
 // ── Etiquetas para imprimir ──
 // FORMATOS: impresora pequeña de etiquetas en rollo (térmica). Sin hojas A4 (pedido de Homero, 14 dic).
 const ETQ_FORMATOS={
+  rollo51:{txt:'Etiqueta 51×25 mm (la nuestra)', w:51, h:25, iw:48, rollo:true, dibujo:true}, // rollo de Homero, impresora POS58C1 / Gprinter GP-2120T, 203 dpi (17 dic 2026). iw = ancho que imprime la cabeza de 58 mm: 48 mm = 384 puntos (RT Printer X, ancho 48)
   rollo:  {txt:'Etiqueta 50×30 mm', w:50, h:30, rollo:true},
   rollo40:{txt:'Etiqueta 40×30 mm', w:40, h:30, rollo:true},
   rollo60:{txt:'Etiqueta 60×40 mm', w:60, h:40, rollo:true}
 };
-let ETQ={ items:[], formato:'rollo', precio:true, barras:true, saltar:0 };
+let ETQ={ items:[], formato:'rollo51', precio:true, barras:true, saltar:0 };
 async function abrirEtiquetas(items, titulo){
   if(!productosCache.length) await loadProductos();
   ETQ.items=(items||[]).filter(i=>i.n>0 && productosCache.some(p=>p.sku===i.sku));
   ETQ.titulo=titulo||'🏷️ Etiquetas';
-  ETQ.formato=localStorage.getItem('p593_etq_formato'); if(!ETQ_FORMATOS[ETQ.formato]) ETQ.formato='rollo';
+  ETQ.formato=localStorage.getItem('p593_etq_formato2'); if(!ETQ_FORMATOS[ETQ.formato]) ETQ.formato='rollo51';
   pintarEtiquetas();
   Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]).catch(()=>toast('No cargaron los generadores de código: revisa el internet'));
 }
@@ -2714,12 +2724,12 @@ function pintarEtiquetas(){
   showModal(`
     <div class="row" style="justify-content:space-between;margin-bottom:.6rem"><b>${ETQ.titulo}</b><button class="btn btn-ghost" onclick="closeModal()">✕</button></div>
     <label class="lbl">Papel</label>
-    <select class="fld" style="margin-bottom:.6rem" onchange="ETQ.formato=this.value;localStorage.setItem('p593_etq_formato',this.value);ETQ.saltar=0;pintarEtiquetas()">
+    <select class="fld" style="margin-bottom:.6rem" onchange="ETQ.formato=this.value;localStorage.setItem('p593_etq_formato2',this.value);ETQ.saltar=0;pintarEtiquetas()">
       ${Object.entries(ETQ_FORMATOS).map(([k,x])=>`<option value="${k}" ${k===ETQ.formato?'selected':''}>${x.txt}</option>`).join('')}
     </select>
     <div class="row" style="gap:1rem;margin-bottom:.6rem;font-size:13px;flex-wrap:wrap">
       ${f.mini?'':`<label><input type="checkbox" ${ETQ.precio?'checked':''} onchange="ETQ.precio=this.checked"> Con precio</label>
-      <label><input type="checkbox" ${ETQ.barras?'checked':''} onchange="ETQ.barras=this.checked"> Código de barras (pistola)</label>`}
+      ${f.dibujo?'':`<label><input type="checkbox" ${ETQ.barras?'checked':''} onchange="ETQ.barras=this.checked"> Código de barras (pistola)</label>`}`}
       ${por?`<label>Saltar <input type="number" min="0" max="${por-1}" value="${ETQ.saltar}" style="width:52px" class="fld" onchange="ETQ.saltar=Math.max(0,Math.min(${por-1},+this.value||0));pintarEtiquetas()"> ya usadas</label>`:''}
     </div>
     <label class="lbl">Agregar prendas</label>
@@ -2733,6 +2743,7 @@ function pintarEtiquetas(){
       :'<div class="muted" style="font-size:12px">Busca prendas arriba o toca “Todo lo que hay en la tienda”.</div>'}
     </div>
     <button class="btn btn-gold" style="width:100%;padding:.9rem" ${tot?'':'disabled'} onclick="imprimirEtiquetas()">🖨️ Imprimir ${tot} etiqueta${tot===1?'':'s'}${hojas?` · ${hojas} hoja${hojas===1?'':'s'}`:''}</button>
+    ${f.dibujo?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.8rem" ${tot?'':'disabled'} onclick="compartirEtiquetas()">📲 Mandar a la app de la impresora (celular)</button>`:''}
     <div class="muted" style="font-size:11px;margin-top:.5rem">Al imprimir: escala <b>100 % / tamaño real</b>, márgenes <b>ninguno</b> y papel de <b>${f.w}×${f.h} mm</b> (el tamaño del rollo de tu impresora). Imprime una sola primero para probar.</div>
     ${ETQ.items.length?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="ETQ.items=[];pintarEtiquetas()">Vaciar lista</button>`:''}`);
 }
@@ -2765,13 +2776,56 @@ function etqHTML(p, f){
       <div class="ft"><div class="ta">${escH(p.talla)}</div>${precio}</div></div></div>
     ${ETQ.barras?`<div class="bc">${etqBarras(p.sku)}</div>`:''}<div class="sk">${escH(p.sku)}</div></div>`;
 }
+// Dibuja la etiqueta a 8 puntos por mm (203 dpi), en blanco y negro puro: cada cuadrito del QR cae en puntos enteros de la térmica.
+function etqDibujo(p, f){
+  const W=(f.iw||f.w)*8, H=f.h*8, c=document.createElement('canvas'); c.width=W; c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true}); x.fillStyle='#fff'; x.fillRect(0,0,W,H); x.fillStyle='#000'; x.textBaseline='alphabetic';
+  const fuente=(px,b)=>{ x.font=`${b||700} ${px}px Arial, Helvetica, sans-serif`; };
+  const entra=(t,px,min,ancho)=>{ fuente(px); while(px>min && x.measureText(t).width>ancho){ px--; fuente(px); } while(t.length>3 && x.measureText(t).width>ancho) t=t.slice(0,-1); return t; };
+  const M=f.iw?10:14;
+  // Homero, 17 dic 2026: solo código de barras, sin QR. Si el código es tan largo que no cabe legible (perfumes), esa etiqueta lleva QR.
+  let bits=''; try{ const o={}; JsBarcode(o,p.sku,{format:'CODE128'}); bits=o.encodings.map(e=>e.data).join(''); }catch(e){}
+  const g=bits?Math.min(3,Math.floor((W-2*M-8)/bits.length)):0, conBarras=g>=2;
+  let tx=M;
+  if(!conBarras){ const qr=qrcode(0,'M'); qr.addData(p.sku); qr.make(); const n=qr.getModuleCount(), k=Math.floor(150/n); tx=M+n*k+14;
+    for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(qr.isDark(i,j)) x.fillRect(M+j*k,14+i*k,k,k); }
+  const tw=W-tx-M, base=conBarras?108:160;
+  x.fillText(entra(nombreCorto(p),28,16,tw),tx,36);
+  x.fillText(entra(p.color||'',22,14,tw),tx,62);
+  let libre=tw;
+  if(ETQ.precio && +p.precio_venta>0){ const t=money(p.precio_venta).replace('.',','); fuente(conBarras?34:26); const a=x.measureText(t).width; x.fillText(t,W-M-a,base); libre-=a+10; }
+  x.fillText(entra(p.talla||'',44,16,libre),tx,base);
+  if(conBarras){ const x0=Math.round((W-bits.length*g)/2); for(let i=0;i<bits.length;i++) if(bits[i]==='1') x.fillRect(x0+i*g,118,g,54); }
+  fuente(16); x.textAlign='center'; x.fillText(p.sku,W/2,H-10); x.textAlign='left';
+  const d=x.getImageData(0,0,W,H); for(let i=0;i<d.data.length;i+=4){ const v=d.data[i]<140?0:255; d.data[i]=d.data[i+1]=d.data[i+2]=v; d.data[i+3]=255; } x.putImageData(d,0,0);
+  return c;
+}
+const LIB_PDF='https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
+// Para el celular: 1 etiqueta sale como imagen; varias, como PDF con una página por etiqueta. Se comparte a la app de la impresora o se descarga.
+async function compartirEtiquetas(){
+  try{ await Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]); }catch(e){ toast('No cargaron los códigos: revisa el internet'); return; }
+  const f=ETQ_FORMATOS[ETQ.formato], lista=[];
+  ETQ.items.forEach(i=>{ const p=productosCache.find(y=>y.sku===i.sku); if(p) for(let k=0;k<i.n;k++) lista.push(p); });
+  if(!lista.length) return;
+  let file;
+  if(lista.length===1){ const b=await new Promise(ok=>etqDibujo(lista[0],f).toBlob(ok,'image/png')); file=new File([b],`etiqueta-${lista[0].sku}.png`,{type:'image/png'}); }
+  else{
+    try{ await cargarJS(LIB_PDF); }catch(e){ toast('No cargó el generador de PDF: revisa el internet'); return; }
+    const iw=f.iw||f.w, doc=new jspdf.jsPDF({unit:'mm',format:[iw,f.h],orientation:'landscape',compress:true}), hechas={};
+    lista.forEach((p,i)=>{ if(i) doc.addPage([iw,f.h],'landscape'); hechas[p.sku]=hechas[p.sku]||etqDibujo(p,f).toDataURL('image/png'); doc.addImage(hechas[p.sku],'PNG',0,0,iw,f.h,p.sku); });
+    file=new File([doc.output('blob')],`etiquetas-${lista.length}.pdf`,{type:'application/pdf'});
+  }
+  if(navigator.canShare && navigator.canShare({files:[file]}) && /Android|iPhone|iPad/i.test(navigator.userAgent)){ try{ await navigator.share({files:[file],title:'Etiquetas Polos593'}); return; }catch(e){ if(e.name==='AbortError') return; } }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(file); a.download=file.name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),60000); toast('Descargado: ábrelo con la app de la impresora');
+}
 function imprimirEtiquetas(){
   if(typeof qrcode==='undefined' || typeof JsBarcode==='undefined'){ toast('Cargando generadores… vuelve a tocar en 2 segundos'); Promise.all([cargarJS(LIB_QR),cargarJS(LIB_BARRAS)]).catch(()=>{}); return; }
   const f=ETQ_FORMATOS[ETQ.formato];
   const w=window.open('','_blank'); if(!w){ toast('El navegador bloqueó la ventana: permite ventanas emergentes'); return; }
   const lista=[]; ETQ.items.forEach(i=>{ const p=productosCache.find(x=>x.sku===i.sku); if(p) for(let k=0;k<i.n;k++) lista.push(p); });
   let cuerpo='';
-  if(f.rollo) cuerpo=lista.map(p=>`<div class="pag">${etqHTML(p,f)}</div>`).join('');
+  if(f.dibujo){ const h={}; cuerpo=lista.map(p=>{ h[p.sku]=h[p.sku]||etqDibujo(p,f).toDataURL('image/png'); return `<div class="pag"><img src="${h[p.sku]}" style="width:${f.iw||f.w}mm;height:${f.h}mm;display:block;margin:0 auto;image-rendering:pixelated"></div>`; }).join(''); }
+  else if(f.rollo) cuerpo=lista.map(p=>`<div class="pag">${etqHTML(p,f)}</div>`).join('');
   else {
     const por=f.cols*f.filas, celdas=Array(ETQ.saltar).fill('<div class="et vacia"></div>').concat(lista.map(p=>etqHTML(p,f)));
     for(let i=0;i<celdas.length;i+=por) cuerpo+=`<div class="hoja">${celdas.slice(i,i+por).join('')}</div>`;

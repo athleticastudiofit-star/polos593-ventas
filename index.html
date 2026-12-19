@@ -109,6 +109,16 @@ details.mas>summary::before{content:'➕ '}details.mas[open]>summary::before{con
 .prod-pick small{color:var(--soft)}
 .pick-add{background:var(--gold);color:#000;border:none;border-radius:7px;width:34px;height:34px;font-size:20px;font-weight:700;flex-shrink:0}
 .cart-line{display:flex;align-items:center;gap:.5rem;padding:.5rem 0;border-bottom:1px solid var(--border)}
+.stk-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.55rem}
+.stk-chip{padding:.38rem .75rem;border-radius:18px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:12px;cursor:pointer}
+.stk-chip.on{background:var(--gold);border-color:var(--gold);color:#000;font-weight:600}
+.stk-row{display:flex;gap:.6rem;align-items:center;padding:.55rem 0;border-top:1px solid var(--border)}
+.stk-tallas{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.25rem}
+.stk-t{min-width:44px;text-align:center;padding:.2rem .4rem;border-radius:8px;border:1px solid var(--border);font-size:12px}
+.stk-t b{font-size:14px}
+.stk-t.hay{border-color:var(--green);color:var(--green)}
+.stk-t.cero{opacity:.35}
+.stk-t.sel{box-shadow:0 0 0 2px var(--gold)}
 .pe-btn{margin-top:.3rem;font-size:11px;padding:.2rem .55rem;border-radius:12px;border:1px dashed var(--border);background:transparent;color:var(--soft);cursor:pointer}
 .pe-btn.on{border:1px solid var(--yellow);color:var(--yellow);font-weight:600}
 .pe-item{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.45rem 0;border-top:1px solid var(--border);font-size:13px}
@@ -187,7 +197,7 @@ td{padding:.5rem .4rem;border-bottom:1px solid var(--border);font-size:13px}
     </button>
     <button data-tab="inventario" onclick="go('inventario')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg>
-      Inventario
+      Stock
     </button>
     <button data-tab="socios" onclick="go('socios')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 15a9 9 0 0 1 18 0"/><path d="M3 15h20"/><path d="M12 6V4"/></svg>
@@ -293,7 +303,7 @@ async function enterApp(){
   document.querySelectorAll('.nav button').forEach(b=>{
     const t=b.dataset.tab;
     const socio = SOCIOS.includes(VENDEDOR);
-    b.style.display = (!ES_ADMIN && (t==='inventario'||t==='reportes'||t==='cuentas')) ? 'none'
+    b.style.display = (!ES_ADMIN && (t==='reportes'||t==='cuentas')) ? 'none'
       : (t==='socios' && !(ES_ADMIN||socio)) ? 'none'
       : (socio && (t==='envios'||t==='vendedores')) ? 'none' : '';
   });
@@ -306,13 +316,13 @@ function logout(){ localStorage.removeItem('p593_auth'); location.reload(); }
 // ── NAV ──
 let TAB='vender';
 function go(tab){
-  if(!ES_ADMIN && (tab==='inventario'||tab==='reportes'||tab==='cuentas')) tab='vender'; // asesor: solo Vender
+  if(!ES_ADMIN && (tab==='reportes'||tab==='cuentas')) tab='vender'; // asesor: Vender, Envíos y Stock (consulta)
   if(tab==='socios' && !(ES_ADMIN || SOCIOS.includes(VENDEDOR))) tab='vender';
   TAB=tab;
   document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
   if(tab==='vender') renderVender();
   if(tab==='envios') renderEnvios();
-  if(tab==='inventario') renderInventario();
+  if(tab==='inventario') renderStock();
   if(tab==='reportes') renderReportes();
   if(tab==='vendedores') renderVendedores();
   if(tab==='cuentas') renderCuentas();
@@ -1455,6 +1465,7 @@ async function cambiarEstadoEnvio(id, nuevo){
 
 // ════════════ INVENTARIO ════════════
 async function renderInventario(){
+  if(!ES_ADMIN) return renderStock();
   const v=document.getElementById('view');
   v.innerHTML='<div class="empty">Cargando inventario…</div>';
   const { data } = await traerProductos(q=>q.order('tipo').order('color').order('talla'));
@@ -1462,7 +1473,8 @@ async function renderInventario(){
   const totalUnid = prods.reduce((s,p)=>s+(p.stock||0),0);
   const valorStock = prods.reduce((s,p)=>s+(p.stock||0)*(+p.costo||0),0);
   v.innerHTML = `
-    <h2 class="page">Inventario <span class="muted" style="font-size:13px">(${prods.length} SKUs · ${totalUnid} uds)</span></h2>
+    <button class="btn btn-ghost" style="margin-bottom:.8rem" onclick="renderStock()">‹ Volver a la consulta de stock</button>
+    <h2 class="page">Editar inventario <span class="muted" style="font-size:13px">(${prods.length} SKUs · ${totalUnid} uds)</span></h2>
     <div class="kpis">
       <div class="kpi"><div class="l">Unidades en stock</div><div class="v">${totalUnid}</div></div>
       <div class="kpi"><div class="l">Valor del stock (costo)</div><div class="v">${money(valorStock)}</div></div>
@@ -1508,6 +1520,85 @@ async function nuevoProducto(){
   const { error }=await db.from('productos').insert({sku,nombre,color,talla,costo,precio_venta:precio,stock,tipo:'otro',genero:'unisex'});
   if(error){ toast('Error: '+error.message); return; }
   toast('Producto agregado'); renderInventario();
+}
+
+// ════════════ STOCK — consulta para todos (19 dic 2026, pedido de Homero) ════════════
+// Vendedores y asesores ven cuánto hay por prenda, color y talla (sin costos, sin editar). El admin además puede editar.
+// Buscador libre: «polo verde L», «camisa mujer blanca», «2xl»… las tallas escritas se usan como filtro de talla.
+let STK={grupo:'todo', prenda:'', talla:'', q:'', soloHay:true};
+const STK_TALLAS=['XS','S','M','L','XL','2XL','3XL'];
+const stkNorm = t => String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+const stkTalla = t => { const x=String(t||'').toUpperCase(); return x==='XXL'?'2XL':x==='XXXL'?'3XL':x; };
+async function renderStock(){
+  const v=document.getElementById('view');
+  v.innerHTML='<div class="empty">Cargando stock…</div>';
+  await loadProductos();
+  v.innerHTML = `
+    <h2 class="page">Stock <span class="muted" style="font-size:13px">· lo que hay en la tienda</span></h2>
+    <input class="fld" id="stk-q" placeholder="🔎 Busca: polo verde L, camisa mujer blanca, 2XL…" value="${STK.q.replace(/"/g,'&quot;')}" oninput="STK.q=this.value;pintarStock()" autocomplete="off" style="margin-bottom:.6rem">
+    <div class="stk-chips" id="stk-grupos"></div>
+    <div class="stk-chips" id="stk-prendas"></div>
+    <div class="stk-chips" id="stk-tallas"></div>
+    <label class="muted" style="font-size:13px;display:flex;align-items:center;gap:.4rem;margin-bottom:.7rem"><input type="checkbox" ${STK.soloHay?'checked':''} onchange="STK.soloHay=this.checked;pintarStock()"> Solo lo que hay en la tienda</label>
+    <div id="stk-res"></div>
+    ${ES_ADMIN?`<button class="btn btn-ghost" style="width:100%;margin-top:.8rem" onclick="renderInventario()">✏️ Editar inventario (costos, precios, stock) · etiquetas</button>`:''}`;
+  pintarStock();
+}
+function stkSet(k,val){ STK[k]= STK[k]===val && k!=='grupo' ? '' : val; if(k==='grupo') STK.prenda=''; pintarStock(); }
+function pintarStock(){
+  const res=document.getElementById('stk-res'); if(!res) return;
+  const chip=(k,val,txt)=>`<button class="stk-chip${STK[k]===val?' on':''}" onclick="stkSet('${k}','${val}')">${txt}</button>`;
+  // texto libre → palabras + tallas escritas
+  const pal=stkNorm(STK.q).split(/[\s,]+/).filter(Boolean);
+  const tallaQ=pal.map(stkTalla).find(w=>STK_TALLAS.includes(w));
+  const palabras=pal.filter(w=>!STK_TALLAS.includes(stkTalla(w)));
+  const talla=STK.talla||tallaQ||'';
+  let prods=productosCache.filter(p=>!SOLO_TIPOS[VENDEDOR] || SOLO_TIPOS[VENDEDOR].includes(p.tipo));
+  const enGrupo=(p,g)=>{ if(g==='todo') return true; const G=grupoDe(g);
+    return G.tipos ? G.tipos.includes(p.tipo) : g==='liquidacion' ? esLiq(p.tipo) : ((p.genero===g||p.genero==='unisex') && !TIPOS_ACC.includes(p.tipo) && !esLiq(p.tipo)); };
+  prods=prods.filter(p=>enGrupo(p,STK.grupo));
+  const tiposGrupo=[...new Set(prods.map(p=>p.tipo))].sort((a,b)=>ordenTipo(a)-ordenTipo(b)||prendaLabel(a).localeCompare(prendaLabel(b)));
+  if(STK.prenda) prods=prods.filter(p=>p.tipo===STK.prenda);
+  // «Polo Ralph Lauren» es la marca: se quita «Polo» del nombre para que «polo» busque la prenda polo
+  if(palabras.length) prods=prods.filter(p=>{ const h=stkNorm(`${prendaLabel(p.tipo)} ${(p.nombre||'').replace(/Polo Ralph Lauren/gi,'Ralph Lauren')} ${p.color} ${p.genero==='unisex'?'':p.genero} ${p.sku}`); return palabras.every(w=>h.includes(w)); });
+  // agrupar por prenda + color
+  const filas={}; prods.forEach(p=>{ const k=p.tipo+'|'+p.color; (filas[k]=filas[k]||{tipo:p.tipo,color:p.color,ps:[]}).ps.push(p); });
+  let lista=Object.values(filas).map(f=>{ f.ps.sort((a,b)=>{ const ia=TALLA_ORDER.indexOf(stkTalla(a.talla)), ib=TALLA_ORDER.indexOf(stkTalla(b.talla)); return (ia<0?99:ia)-(ib<0?99:ib); });
+    f.total=f.ps.reduce((s,p)=>s+enTienda(p),0); f.enTalla=talla?f.ps.filter(p=>stkTalla(p.talla)===talla).reduce((s,p)=>s+enTienda(p),0):f.total; f.precio=Math.min(...f.ps.map(p=>(+p.precio_venta)||Infinity)); return f; });
+  if(talla) lista=lista.filter(f=>f.ps.some(p=>stkTalla(p.talla)===talla));
+  if(STK.soloHay) lista=lista.filter(f=>f.enTalla>0);
+  lista.sort((a,b)=>ordenTipo(a.tipo)-ordenTipo(b.tipo)||prendaLabel(a.tipo).localeCompare(prendaLabel(b.tipo))||b.enTalla-a.enTalla||String(a.color).localeCompare(b.color));
+  // chips
+  document.getElementById('stk-grupos').innerHTML = chip('grupo','todo','Todo') + GRUPOS.map(g=>chip('grupo',g.k,`${g.e} ${g.t}`)).join('');
+  document.getElementById('stk-prendas').innerHTML = STK.grupo==='todo' && !STK.prenda ? '' : tiposGrupo.map(t=>chip('prenda',t,`${prendaIcon(t)} ${prendaLabel(t)}`)).join('');
+  const tallasHay=[...new Set(productosCache.map(p=>stkTalla(p.talla)))].filter(t=>STK_TALLAS.includes(t));
+  document.getElementById('stk-tallas').innerHTML = '<span class="muted" style="font-size:12px;align-self:center">Talla:</span>'+STK_TALLAS.filter(t=>tallasHay.includes(t)).map(t=>chip('talla',t,t)).join('')+(tallaQ&&!STK.talla?`<span class="muted" style="font-size:12px;align-self:center">(buscando ${tallaQ})</span>`:'');
+  const uds=lista.reduce((s,f)=>s+f.enTalla,0);
+  window._stkLista=lista;
+  // por prenda
+  const porTipo={}; lista.forEach(f=>(porTipo[f.tipo]=porTipo[f.tipo]||[]).push(f));
+  res.innerHTML = `<div class="muted" style="font-size:13px;margin-bottom:.5rem"><b style="color:var(--text)">${uds}</b> prenda${uds===1?'':'s'} en la tienda${talla?' en talla <b>'+talla+'</b>':''} · ${lista.length} color${lista.length===1?'':'es'}</div>`
+    + (!lista.length ? '<div class="empty">No hay nada con ese filtro'+(STK.soloHay?' en la tienda. Quita «Solo lo que hay» para ver también lo agotado.':'.')+'</div>'
+    : Object.entries(porTipo).map(([t,fs])=>`<div class="card" style="padding:.5rem .8rem"><b>${prendaIcon(t)} ${stkTitulo(t,fs)}</b> <span class="muted" style="font-size:12px">· ${fs.reduce((s,f)=>s+f.enTalla,0)} en tienda · ${money(fs[0].precio)}${fs.some(f=>f.precio!==fs[0].precio)?' aprox.':''}</span>
+      ${fs.map(f=>{ const i=lista.indexOf(f); return `<div class="stk-row">${fotoHTML(f.tipo,f.color,'cart-thumb')}<div style="flex:1;min-width:0">
+        <div class="row" style="justify-content:space-between;gap:.4rem"><span><b>${f.color||'—'}</b> <span class="muted" style="font-size:12px">· ${f.total} en total</span></span>
+        <button class="btn btn-ghost" style="padding:.2rem .5rem;font-size:11px;white-space:nowrap" onclick="stkCopiar(${i})">📋 Copiar</button></div>
+        <div class="stk-tallas">${f.ps.map(p=>{ const n=enTienda(p); return `<span class="stk-t ${n>0?'hay':'cero'}${talla&&stkTalla(p.talla)===talla?' sel':''}">${p.talla||'Única'} <b>${n}</b></span>`; }).join('')}</div>
+      </div></div>`; }).join('')}</div>`).join(''));
+}
+// Título de la prenda con hombre/mujer (las camisas de los dos se llaman igual)
+function stkTitulo(t, fs){
+  const g=[...new Set(fs.flatMap(f=>f.ps.map(p=>p.genero)))];
+  const lab=prendaLabel(t), gen=g.length===1&&(g[0]==='hombre'||g[0]==='mujer')?g[0]:'';
+  return gen && !stkNorm(lab).includes(gen) ? `${lab} · ${gen==='hombre'?'Hombre':'Mujer'}` : lab;
+}
+// Texto para mandarle al cliente por WhatsApp (sin cantidades exactas ni costos)
+function stkCopiar(i){
+  const f=(window._stkLista||[])[i]; if(!f) return;
+  const hay=f.ps.filter(p=>enTienda(p)>0).map(p=>p.talla||'Única');
+  const txt=`${stkTitulo(f.tipo,[f]).replace(' · ',' ')} ${f.color}: ${hay.length?'tenemos en talla '+hay.join(', '):'por ahora no hay en la tienda (se puede pedir)'} · ${money(f.precio)}`;
+  const ok=()=>toast('📋 Copiado: '+txt);
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok,()=>prompt('Copia este texto:',txt)); else prompt('Copia este texto:',txt);
 }
 
 // ════════════ REPORTES (con rango de fechas) ════════════

@@ -1217,6 +1217,7 @@ async function pintarBannerPE(){
   const clientes=new Set(pe.map(i=>i.venta_id)).size;
   el.innerHTML = `<div class="card" onclick="ENV_VISTA='pe';go('envios')" style="cursor:pointer;border-left:3px solid var(--yellow);display:flex;justify-content:space-between;align-items:center;gap:.6rem">
     <div><b>📦 ${n} prenda${n>1?'s':''} pagada${n>1?'s':''} por entregar</b>
+      <div style="font-size:13px;margin:.15rem 0">${[...new Map(pe.map(i=>[i.venta_id,i.venta])).values()].slice(0,4).map(v=>`🧍 ${(v.cliente_nombre||'Cliente').trim()} <span class="muted">#${v.folio}</span>`).join(' · ')}${clientes>4?' · …':''}</div>
       <div class="muted" style="font-size:12px">${clientes} cliente${clientes>1?'s':''}${listas?` · <b style="color:var(--green)">${listas} ya llegaron: sepáralas y no las vendas</b>`:' · esperando el pedido'}</div></div>
     <span style="color:var(--gold);font-weight:600;white-space:nowrap">Ver →</span></div>`;
 }

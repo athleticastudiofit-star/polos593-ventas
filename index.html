@@ -109,6 +109,9 @@ details.mas>summary::before{content:'➕ '}details.mas[open]>summary::before{con
 .prod-pick small{color:var(--soft)}
 .pick-add{background:var(--gold);color:#000;border:none;border-radius:7px;width:34px;height:34px;font-size:20px;font-weight:700;flex-shrink:0}
 .cart-line{display:flex;align-items:center;gap:.5rem;padding:.5rem 0;border-bottom:1px solid var(--border)}
+.pe-btn{margin-top:.3rem;font-size:11px;padding:.2rem .55rem;border-radius:12px;border:1px dashed var(--border);background:transparent;color:var(--soft);cursor:pointer}
+.pe-btn.on{border:1px solid var(--yellow);color:var(--yellow);font-weight:600}
+.pe-item{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.45rem 0;border-top:1px solid var(--border);font-size:13px}
 .qtybox{display:flex;align-items:center;gap:.3rem}
 .qtybox button{width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:16px;font-weight:700}
 .seg{display:flex;gap:.4rem}
@@ -340,7 +343,7 @@ async function renderVender(){
   v.innerHTML='<div class="empty">Cargando…</div>';
   await Promise.all([loadProductos(), cargarConfigCuentas()]);
   v.innerHTML = `
-    <div id="cod-banner"></div>
+    <div id="cod-banner"></div><div id="pe-banner"></div>
     <div class="seg" style="margin-bottom:1rem">
       <button class="${MODO==='venta'?'on':''}" onclick="setModo('venta')">🧾 Venta a un cliente<br><small style="font-weight:400;font-size:11px">local · dropshipping · contra entrega</small></button>
       <button class="${MODO==='stock'?'on':''}" onclick="setModo('stock')">📥 Ingreso de mercadería<br><small style="font-weight:400;font-size:11px">sin cliente · entra al stock</small></button>
@@ -457,7 +460,7 @@ async function renderVender(){
   renderWizard();
   if(MODO==='venta') setTipo(TIPO);
   renderCart();
-  pintarBannerCOD();
+  pintarBannerCOD(); pintarBannerPE();
   if(MODO==='stock') renderStockLista();
   revCargarReferidos();
 }
@@ -710,7 +713,12 @@ function avisoSinStock(faltan){
     <div class="muted" style="font-size:13px;margin-bottom:.4rem">Mira la etiqueta y compara con la foto.</div>
     ${bloques}
     <button class="btn btn-gold" style="width:100%;margin-top:.4rem;padding:.85rem" onclick="closeModal()">‹ Volver al carrito y corregir</button>
-    <button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="window._okSinStock=true;closeModal();registrarVenta()">Sí es esa prenda · guardar igual</button>`);
+    <button class="btn btn-green" style="width:100%;margin-top:.5rem;padding:.85rem" onclick="marcarPEyGuardar(${JSON.stringify(faltan.map(c=>c.sku)).replace(/"/g,'&quot;')})">📦 No hay aquí: se la entregamos después<br><small style="font-weight:400">El cliente paga ahora y queda en «Por entregar» hasta que llegue el pedido</small></button>
+    <button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="window._okSinStock=true;closeModal();registrarVenta()">Sí es esa prenda y se la lleva · guardar igual</button>`);
+}
+function marcarPEyGuardar(skus){
+  cart.forEach(c=>{ if(skus.includes(c.sku)) c.porEntregar=true; });
+  closeModal(); renderCart(); registrarVenta();
 }
 function cambiarPrenda(viejo,nuevo){
   const c=cart.find(x=>x.sku===viejo), p=productosCache.find(x=>x.sku===nuevo); if(!c||!p) return;
@@ -732,6 +740,8 @@ function chgQty(sku,d){
   c.cantidad+=d; if(c.cantidad<=0) cart=cart.filter(x=>x.sku!==sku);
   renderCart();
 }
+// Por entregar (19 dic 2026): el cliente paga todo, se lleva lo que hay y el resto llega en un pedido de stock.
+function togglePE(sku){ const c=cart.find(x=>x.sku===sku); if(!c) return; c.porEntregar=!c.porEntregar; renderCart(); }
 function renderCart(){
   const el=document.getElementById('cart'); if(!el) return;
   document.getElementById('cart-count').textContent = cart.reduce((s,c)=>s+c.cantidad,0)+' items';
@@ -746,6 +756,7 @@ function renderCart(){
         <div style="flex:1">
           <div>${c.nombre} · ${c.color||''} · <b>${c.talla||''}</b></div>
           <small class="muted">${c.sku} · ${money(unit(c))} c/u${MODO==='stock'?' (costo)':''}</small>
+          ${MODO==='venta' && esLocalVenta() ? `<div><button class="pe-btn${c.porEntregar?' on':''}" onclick="togglePE('${c.sku}')">${c.porEntregar?'📦 Por entregar (llega en un pedido)':'¿No hay aquí? Marcar por entregar'}</button></div>`:''}
         </div>
         <div class="qtybox">
           <button onclick="chgQty('${c.sku}',-1)">−</button>
@@ -1011,11 +1022,16 @@ async function registrarVenta(){
   const may = esMay ? MAYORISTAS.find(m=>m.id===MAY_SEL) : null;
   if(esMay && !may){ toast('Elige a qué mayorista se le entrega'); return; }
   if(esLocalVenta()){
-    const faltan=cart.filter(c=>{ const p=productosCache.find(x=>x.sku===c.sku); return p && enTienda(p) < c.cantidad; });
+    const faltan=cart.filter(c=>{ const p=productosCache.find(x=>x.sku===c.sku); return !c.porEntregar && p && enTienda(p) < c.cantidad; });
     if(faltan.length && !window._okSinStock){ avisoSinStock(faltan); return; }
     if(faltan.length) sinStockNota='⚠ Vendida sin stock en el sistema: '+faltan.map(c=>c.sku).join(', ');
   }
   window._okSinStock=false;
+  if(!esLocalVenta()) cart.forEach(c=>{ c.porEntregar=false; });   // solo aplica a lo que sale de la tienda
+  const porEntregar=cart.filter(c=>c.porEntregar);
+  if(porEntregar.length && !esMay && !(document.getElementById('c-nombre').value||'').trim() && !(document.getElementById('c-tel').value||'').trim()){
+    toast('Hay prendas por entregar: pon el nombre o el WhatsApp del cliente'); return;
+  }
   btn.disabled=true; btn.textContent='Guardando…';
   const t=calcTotales();
   const esCOD = TIPO==='contraentrega';
@@ -1038,7 +1054,7 @@ async function registrarVenta(){
     descuento_tipo:t.descTipo, descuento_valor:t.descVal, descuento_monto:t.descuentoMonto,
     subtotal:t.subtotal, total:t.total, costo_productos:t.costo, ganancia:t.ganancia,
     metodo_pago: esCOD ? 'Contra entrega' : document.getElementById('pago').value,
-    notas: [esMay?('🤝 Mayorista · '+(MAY_ORIGEN==='tienda'?'de la tienda':'la envía la proveedora')):null, t.promos.length?('🎁 Promo: '+t.promos.join(' + ')+' (ahorro '+money(t.ahorro)+')'):null, direccion, sinStockNota].filter(Boolean).join(' · ')||null  // dirección exacta (+ aviso si se vendió sin stock)
+    notas: [esMay?('🤝 Mayorista · '+(MAY_ORIGEN==='tienda'?'de la tienda':'la envía la proveedora')):null, t.promos.length?('🎁 Promo: '+t.promos.join(' + ')+' (ahorro '+money(t.ahorro)+')'):null, direccion, porEntregar.length?('📦 Por entregar: '+porEntregar.map(c=>`${c.cantidad>1?c.cantidad+'x ':''}${(c.nombre||'').replace('Camisa Manga Larga Polo Ralph Lauren','Camisa')} ${c.color||''} ${c.talla||''}`.replace(/ +/g,' ').trim()).join(', ')+' (llega en un pedido)'):null, sinStockNota].filter(Boolean).join(' · ')||null  // dirección exacta (+ aviso si se vendió sin stock)
   };
   const abono = esMay ? Math.min(t.total, Math.max(0, parseFloat(document.getElementById('may-abono').value)||0)) : 0;
   if(esMay){ venta.mayorista_id = may.id; if(!(abono>0)) venta.metodo_pago='Crédito'; }
@@ -1046,10 +1062,11 @@ async function registrarVenta(){
   const { data:vRow, error } = await db.from('ventas').insert(venta).select().single();
   if(error){ toast('Error: '+error.message); btn.disabled=false; btn.textContent='✅ Registrar venta'; return; }
   const esLocal = esLocalVenta();
-  const items = t.lineas.map(c=>({venta_id:vRow.id, sku:c.sku, nombre:c.nombre, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, es_local:esLocal}));
-  await db.from('venta_items').insert(items);
+  const items = t.lineas.map(c=>({venta_id:vRow.id, sku:c.sku, nombre:c.nombre, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, es_local:esLocal, por_entregar:!!(esLocal && c.porEntregar)}));
+  const { error:eIt } = await db.from('venta_items').insert(items);
+  if(eIt) alert('La venta #'+vRow.folio+' se guardó, pero no sus prendas: '+eIt.message+'\nAvísale a Homero.');
   // datos para compartir (incluyen COLOR, que no se guarda en venta_items)
-  const shareItems = t.lineas.map(c=>({nombre:c.nombre, color:c.color, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit}));
+  const shareItems = t.lineas.map(c=>({nombre:c.nombre, color:c.color, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, porEntregar:!!(esLocal && c.porEntregar)}));
   venta.direccion = direccion;
   const folio = vRow.folio;
   if(esMay){
@@ -1061,7 +1078,7 @@ async function registrarVenta(){
     catch(e){ alert('La venta se guardó, pero no se pudo asignar al vendedor: '+revError(e)); }
   }
   cart=[]; TIPO='local'; ENVIO_MODO='cliente'; DESC_TIPO='no'; COD_ENVIO=COD_ENVIOS[0]; ENTREGA='local'; PROMO_ON=true;
-  if(esCOD) actualizarBadgeEnvios();
+  if(esCOD || porEntregar.length) actualizarBadgeEnvios();
   if(esMay){ MAY_SEL=''; MAY_ORIGEN='tienda'; MAY_COBRA_ENVIO=true; toast(`✅ Entrega #${folio} a ${may.nombre}: ${money(t.total)} · debe ${money(t.total-abono)}`); renderVender(); return; }
   // Asesor → pantalla para compartir a Homero. Admin → solo confirma.
   if(!ES_ADMIN) mostrarCompartir(folio, venta, shareItems);
@@ -1118,12 +1135,13 @@ function waLink(venta, items, folio){
     const env = +venta.costo_envio||0;
     msg = `📦 PEDIDO DROPSHIPPING #${folio}\n👤 Vendedor: ${venta.vendedor||VENDEDOR}\n\n${lineas}\n\n💵 *A pagar a proveedora: ${money(costoP+env)}*\n   Prendas ${money(costoP)} + Envío ${money(env)}\n\n📍 Ciudad: ${venta.ciudad||'—'}\n🏠 Dirección: ${venta.direccion||'—'}${venta.cliente_telefono?'\n📞 '+venta.cliente_telefono:''}${venta.cliente_nombre?'\n🧍 '+venta.cliente_nombre:''}${venta.cedula?'\n🪪 CI: '+venta.cedula:''}`;
   } else {
-    const lineas = items.map(i=>`${prenda(i)} (${money(i.precio_unit)})`).join('\n');
+    const lineas = items.map(i=>`${prenda(i)} (${money(i.precio_unit)})${i.porEntregar?' 📦 POR ENTREGAR':''}`).join('\n');
+    const nPE = items.filter(i=>i.porEntregar).reduce((s,i)=>s+i.cantidad,0);
     const cli = [venta.cliente_nombre, venta.cedula, venta.cliente_telefono, venta.ciudad].filter(Boolean).join(' · ');
     const cliLine = cli ? `\n🧍 Cliente: ${cli}` : '';
     const desc = (venta.descuento_monto>0) ? `\n🏷️ Descuento: -${money(venta.descuento_monto)}`
                : (venta.descuento_monto<0) ? `\n🏷️ Ajuste por precio final: +${money(-venta.descuento_monto)}` : '';
-    msg = `🧾 NUEVA VENTA #${folio}\n${venta.zona_envio==='entrega_quito'?'🛵 ENTREGA EN QUITO (del stock)':'🏬 LOCAL'}${cliLine}\n👤 Vendedor: ${venta.vendedor||VENDEDOR}\n\n${lineas}${desc}\n\n💰 Total: ${money(venta.total)}\n💳 ${venta.metodo_pago||''}`;
+    msg = `🧾 NUEVA VENTA #${folio}\n${venta.zona_envio==='entrega_quito'?'🛵 ENTREGA EN QUITO (del stock)':'🏬 LOCAL'}${cliLine}\n👤 Vendedor: ${venta.vendedor||VENDEDOR}\n\n${lineas}${desc}${nPE?`\n\n📦 Queda${nPE>1?'n':''} ${nPE} por entregar (pagada${nPE>1?'s':''}, llega${nPE>1?'n':''} en un pedido)`:''}\n\n💰 Total: ${money(venta.total)}\n💳 ${venta.metodo_pago||''}`;
   }
   return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
 }
@@ -1138,6 +1156,142 @@ function mostrarCompartir(folio, venta, items){
     </div>`;
 }
 
+// ════════════ POR ENTREGAR (19 dic 2026) ════════════
+// Prendas que el cliente ya pagó pero no se llevó: llegan en un pedido de stock de Homero/Patricia.
+// Se venden como local (descuentan stock, que queda en negativo hasta que llega el pedido y vuelve a 0).
+// Cuántas "ya llegaron" se calcula por SKU: pendientes + stock (si es negativo), asignadas a la venta más antigua.
+let PE_CACHE=[];   // pendientes, para que el escáner reconozca la prenda que ya pagó un cliente
+async function pePendientes(){
+  const { data, error } = await db.from('venta_items').select('id,venta_id,sku,nombre,talla,cantidad').eq('por_entregar',true).is('entregado_at',null);
+  if(error) return PE_CACHE;
+  if(!(data||[]).length){ PE_CACHE=[]; return []; }
+  const ids=[...new Set(data.map(i=>i.venta_id))];
+  const { data:vs } = await db.from('ventas').select('id,folio,fecha,cliente_nombre,cliente_telefono,vendedor,anulada').in('id',ids);
+  const V={}; (vs||[]).forEach(v=>V[v.id]=v);
+  PE_CACHE = data.filter(i=>V[i.venta_id] && !V[i.venta_id].anulada).map(i=>({...i, venta:V[i.venta_id]}));
+  return PE_CACHE.map(i=>({...i}));
+}
+// Escáner: si la prenda leída ya la pagó un cliente, ofrece registrar la entrega (no vuelve a descontar stock:
+// se descontó al vender y el pedido de stock la repuso al llegar).
+function ofrecerEntregaPE(p, i){
+  const cli=(i.venta.cliente_nombre||'el cliente').trim(), uno=cli.split(' ')[0];
+  const html=`<div>📦 <b>${nombreCorto(p)} · ${p.color||''} · ${p.talla||''}</b>${i.cantidad>1?` (${i.cantidad} prendas)`:''} ya la pagó <b>${cli}</b> · venta #${i.venta.folio}.</div>
+    <div class="grid2" style="margin-top:.5rem"><button class="btn btn-green" onclick="entregarPEEscaneo('${i.id}')">✅ Entregar a ${uno}</button>
+    <button class="btn btn-ghost" onclick="peAlCarrito('${p.sku}')">Es otra venta: al carrito</button></div>`;
+  if(document.getElementById('esc-bg')) escMsg(html); else showModal(`<h3 style="margin:0 0 .5rem">Prenda por entregar</h3><div style="font-size:14px">${html}</div>`);
+}
+async function entregarPEEscaneo(id){
+  const i=PE_CACHE.find(x=>x.id===id); if(!i) return;
+  const { error } = await db.from('venta_items').update({ entregado_at:new Date().toISOString(), entregado_por:VENDEDOR }).eq('id',id).is('entregado_at',null);
+  if(error){ toast('Error: '+error.message); return; }
+  PE_CACHE=PE_CACHE.filter(x=>x.id!==id);
+  const quedan=PE_CACHE.filter(x=>x.venta_id===i.venta_id).reduce((s,x)=>s+x.cantidad,0);
+  const txt=`✅ Entregada a ${(i.venta.cliente_nombre||'cliente').trim()} · venta #${i.venta.folio}${quedan?` · le falta${quedan>1?'n':''} ${quedan}`:' · ya tiene todo'}`;
+  if(document.getElementById('esc-bg')) escMsg(txt); else { closeModal(); toast(txt); }
+  pintarBannerPE(); actualizarBadgeEnvios();
+}
+function peAlCarrito(sku){
+  if(!document.getElementById('esc-bg')) closeModal();
+  const p=productosCache.find(x=>x.sku===sku); addCart(sku);
+  const txt='✓ '+nombreCorto(p)+' '+(p.color||'')+' '+(p.talla||'')+' al carrito';
+  if(document.getElementById('esc-bg')) escMsg(txt); else toast(txt);
+}
+function peMarcarLlegadas(items){
+  const porSku={}; items.forEach(i=>(porSku[i.sku]=porSku[i.sku]||[]).push(i));
+  Object.values(porSku).forEach(arr=>{
+    const p=productosCache.find(x=>x.sku===arr[0].sku), stock=+((p||{}).stock)||0;
+    const pend=arr.reduce((s,i)=>s+i.cantidad,0);
+    let hay=Math.max(0, pend+Math.min(stock,0));
+    arr.sort((a,b)=>new Date(a.venta.fecha)-new Date(b.venta.fecha)).forEach(i=>{ i.llego = hay>=i.cantidad; if(i.llego) hay-=i.cantidad; });
+  });
+  items.forEach(i=>{ const p=productosCache.find(x=>x.sku===i.sku); i.color=(p||{}).color||''; });
+}
+const peCorto = n => (n||'').replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Cuello Redondo','Redonda');
+const peTel = t => { let d=(t||'').replace(/\D/g,''); if(d.startsWith('0')) d='593'+d.slice(1); else if(d.length===9) d='593'+d; return d; };
+async function pintarBannerPE(){
+  const el=document.getElementById('pe-banner'); if(!el) return;
+  const pe=await pePendientes(); if(!pe.length){ el.innerHTML=''; return; }
+  if(!productosCache.length) await loadProductos();
+  peMarcarLlegadas(pe);
+  const n=pe.reduce((s,i)=>s+i.cantidad,0), listas=pe.filter(i=>i.llego).reduce((s,i)=>s+i.cantidad,0);
+  const clientes=new Set(pe.map(i=>i.venta_id)).size;
+  el.innerHTML = `<div class="card" onclick="ENV_VISTA='pe';go('envios')" style="cursor:pointer;border-left:3px solid var(--yellow);display:flex;justify-content:space-between;align-items:center;gap:.6rem">
+    <div><b>📦 ${n} prenda${n>1?'s':''} pagada${n>1?'s':''} por entregar</b>
+      <div class="muted" style="font-size:12px">${clientes} cliente${clientes>1?'s':''}${listas?` · <b style="color:var(--green)">${listas} ya llegaron: sepáralas y no las vendas</b>`:' · esperando el pedido'}</div></div>
+    <span style="color:var(--gold);font-weight:600;white-space:nowrap">Ver →</span></div>`;
+}
+async function renderPorEntregar(){
+  const v=document.getElementById('view');
+  const pe=await pePendientes();
+  if(!productosCache.length) await loadProductos();
+  peMarcarLlegadas(pe);
+  // ¿viene en algún pedido de stock abierto?
+  const skus=[...new Set(pe.map(i=>i.sku))], enPedido={};
+  if(skus.length){
+    const { data:pi } = await db.from('pedidos_stock_items').select('sku,pedido_id').in('sku',skus);
+    const pids=[...new Set((pi||[]).map(x=>x.pedido_id))];
+    if(pids.length){
+      const { data:ps } = await db.from('pedidos_stock').select('id,folio').in('id',pids).eq('estado','pedido');
+      const F={}; (ps||[]).forEach(p=>F[p.id]=p.folio);
+      (pi||[]).forEach(x=>{ if(F[x.pedido_id]) (enPedido[x.sku]=enPedido[x.sku]||new Set()).add(F[x.pedido_id]); });
+    }
+  }
+  window._peCache=pe;
+  const porVenta={}; pe.forEach(i=>(porVenta[i.venta_id]=porVenta[i.venta_id]||[]).push(i));
+  const ventas=Object.values(porVenta).sort((a,b)=>new Date(a[0].venta.fecha)-new Date(b[0].venta.fecha));
+  const n=pe.reduce((s,i)=>s+i.cantidad,0), listas=pe.filter(i=>i.llego).reduce((s,i)=>s+i.cantidad,0);
+  const sinPedido=pe.filter(i=>!i.llego && !enPedido[i.sku]).reduce((s,i)=>s+i.cantidad,0);
+  const estado=i=> i.llego ? `<span style="color:var(--green)">✅ Ya está en la tienda</span>`
+    : enPedido[i.sku] ? `<span class="muted">⏳ Viene en el pedido #${[...enPedido[i.sku]].join(', #')}</span>`
+    : `<span style="color:var(--red)">⚠️ No está en ningún pedido: hay que pedirla</span>`;
+  v.innerHTML = envTabsHTML() + `
+    <h2 class="page">Por entregar <span class="muted" style="font-size:13px">· pagadas, el cliente aún no las tiene</span></h2>
+    <div class="kpis">
+      <div class="kpi"><div class="l">📦 Prendas por entregar</div><div class="v" style="color:var(--yellow)">${n}</div><div class="muted" style="font-size:11px">${ventas.length} cliente(s)</div></div>
+      <div class="kpi"><div class="l">✅ Ya llegaron</div><div class="v" style="color:var(--green)">${listas}</div><div class="muted" style="font-size:11px">sepáralas y avisa al cliente</div></div>
+      <div class="kpi"><div class="l">⚠️ Sin pedir</div><div class="v" style="color:${sinPedido?'var(--red)':'var(--text)'}">${sinPedido}</div></div>
+    </div>
+    <div class="muted" style="font-size:12px;margin-bottom:.6rem">Se marcan al registrar la venta: en el carrito toca «¿No hay aquí? Marcar por entregar». Pídelas en tus pedidos de stock como siempre. Cuando llegue el pedido, márcalo como recibido, ponle la etiqueta a la prenda y escanéala: el sistema reconoce que es de ese cliente y registra la entrega (no se vuelve a descontar del stock).</div>
+    ${ventas.length?`<button class="btn btn-gold btn-scan" style="width:100%;margin-bottom:.8rem" onclick="MODO='venta';go('vender');setTimeout(abrirEscaner,300)">📷 Escanear etiqueta para entregar</button>`:''}
+    ${!ventas.length?'<div class="empty">No hay prendas por entregar 🎉</div>':ventas.map(its=>{
+      const x=its[0].venta, fecha=new Date(x.fecha).toLocaleDateString('es-EC',{weekday:'short',day:'numeric',month:'short'});
+      const tel=peTel(x.cliente_telefono), llegaron=its.filter(i=>i.llego);
+      const msg=`Hola${x.cliente_nombre?' '+x.cliente_nombre.trim().split(' ')[0]:''} 👋 Ya llegaron tus prendas de Polos593: ${llegaron.map(i=>`${peCorto(i.nombre)} ${i.color} ${i.talla||''}`.replace(/ +/g,' ').trim()).join(', ')}. Puedes pasar a retirarlas al showroom o coordinamos la entrega. ¡Gracias!`;
+      return `<div class="card" style="border-left:3px solid ${llegaron.length?'var(--green)':'var(--yellow)'}">
+        <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b>Venta #${x.folio}</b> <span class="muted" style="font-size:12px">· ${fecha} · ${x.vendedor||''}</span></div></div>
+        <div style="font-size:13px;margin:.3rem 0 .2rem">🧍 ${x.cliente_nombre||'Cliente'} · 📞 ${x.cliente_telefono||'—'}</div>
+        ${its.map(i=>`<div class="pe-item"><div>${i.cantidad}x ${peCorto(i.nombre)} · ${i.color} · <b>${i.talla||''}</b><br><small>${estado(i)}</small></div>
+          <button class="btn btn-ghost" style="white-space:nowrap;padding:.35rem .6rem;font-size:12px" onclick="entregarPE(['${i.id}'])">✅ Entregada</button></div>`).join('')}
+        <div class="grid2" style="margin-top:.5rem">
+          ${llegaron.length && tel ? `<a class="btn btn-ghost" style="text-decoration:none;text-align:center" href="https://wa.me/${tel}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">💬 Avisar que llegó</a>` : '<span></span>'}
+          ${its.length>1?`<button class="btn btn-green" onclick="entregarPE(${JSON.stringify(its.map(i=>i.id)).replace(/"/g,'&quot;')})">✅ Entregó todo</button>`:'<span></span>'}
+        </div></div>`;
+    }).join('')}`;
+  actualizarBadgeEnvios();
+}
+async function entregarPE(ids){
+  const its=(window._peCache||[]).filter(i=>ids.includes(i.id)); if(!its.length) return;
+  const faltan=its.filter(i=>!i.llego);
+  const txt=its.map(i=>`• ${i.cantidad}x ${peCorto(i.nombre)} ${i.color} ${i.talla||''}`).join('\n');
+  if(!confirm(`¿El cliente ya recibió esto?\n${txt}${faltan.length?'\n\n⚠️ El sistema dice que todavía no llega a la tienda. Confirma solo si de verdad se entregó.':''}`)) return;
+  const { error } = await db.from('venta_items').update({ entregado_at:new Date().toISOString(), entregado_por:VENDEDOR }).in('id',ids).is('entregado_at',null);
+  if(error){ toast('Error: '+error.message); return; }
+  toast('✅ Marcado como entregado'); renderPorEntregar();
+}
+// Al recibir un pedido de stock: avisa si trae prendas que un cliente ya pagó
+async function avisoLlegaronPE(pedidoId){
+  const { data:pi } = await db.from('pedidos_stock_items').select('sku').eq('pedido_id',pedidoId);
+  const skus=new Set((pi||[]).map(x=>x.sku)); if(!skus.size) return;
+  const pe=await pePendientes(); peMarcarLlegadas(pe);
+  const hay=pe.filter(i=>skus.has(i.sku) && i.llego); if(!hay.length) return;
+  const porVenta={}; hay.forEach(i=>(porVenta[i.venta_id]=porVenta[i.venta_id]||[]).push(i));
+  showModal(`<h3 style="margin:0 0 .3rem">📦 Este pedido trae prendas ya pagadas</h3>
+    <div class="muted" style="font-size:13px;margin-bottom:.6rem">Sepáralas y no las vendas: son de estos clientes.</div>
+    ${Object.values(porVenta).map(its=>`<div style="margin-bottom:.6rem"><b>Venta #${its[0].venta.folio}</b> · ${its[0].venta.cliente_nombre||'Cliente'}<br>${its.map(i=>`${i.cantidad}x ${peCorto(i.nombre)} · ${i.color} · <b>${i.talla||''}</b>`).join('<br>')}</div>`).join('')}
+    <button class="btn btn-gold" style="width:100%;padding:.85rem" onclick="closeModal();ENV_VISTA='pe';go('envios')">Ver por entregar y avisar al cliente</button>
+    <button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="closeModal()">Cerrar</button>`);
+}
+
 // ════════════ ENVÍOS — contra entrega (Pardux) ════════════
 // Flujo: por_despachar → en_camino (guía + link de Pardux) → entregado (cobrado) → depositado.
 // Si el cliente no recibe: rechazado → la venta queda anulada (no suma ingresos ni comisión).
@@ -1149,6 +1303,8 @@ async function actualizarBadgeEnvios(){
   let n = error ? 0 : (data||[]).length;
   const r2 = await db.from('cambios').select('id').eq('estado','pendiente');
   if(!r2.error) n += (r2.data||[]).length;
+  const pe = await pePendientes();
+  n += new Set(pe.map(i=>i.venta_id)).size;
   b.textContent = n; b.style.display = n>0 ? '' : 'none';
 }
 function envFiltro(f){ ENV_FILTRO=f; renderEnvios(); }
@@ -1167,6 +1323,7 @@ async function pintarBannerCOD(){
 async function renderEnvios(){
   const v=document.getElementById('view');
   if(ENV_VISTA==='cambios'){ v.innerHTML=envTabsHTML()+'<div class="empty">Cargando cambios…</div>'; return renderCambios(); }
+  if(ENV_VISTA==='pe'){ v.innerHTML=envTabsHTML()+'<div class="empty">Cargando prendas por entregar…</div>'; return renderPorEntregar(); }
   v.innerHTML='<div class="empty">Cargando envíos…</div>';
   const { data, error } = await db.from('ventas').select('*').eq('tipo','contraentrega').order('fecha',{ascending:false}).limit(300);
   if(error){ v.innerHTML=`<div class="card"><b>No se pudo cargar Envíos</b><div class="muted" style="margin-top:.4rem">${error.message}</div></div>`; return; }
@@ -1706,7 +1863,7 @@ const cbEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':
 function envVista(v){ ENV_VISTA=v; renderEnvios(); }
 function envTabsHTML(){
   const b=(k,l)=>`<button class="${ENV_VISTA===k?'on':''}" onclick="envVista('${k}')">${l}</button>`;
-  return `<div class="seg" style="margin-bottom:1rem">${b('cod','🚚 Contra entrega')}${b('cambios','🔁 Cambios')}</div>`;
+  return `<div class="seg" style="margin-bottom:1rem">${b('cod','🚚 Contra entrega')}${b('cambios','🔁 Cambios')}${b('pe','📦 Por entregar')}</div>`;
 }
 // ── selector de prenda: género → prenda → color → talla (desde el inventario) ──
 function pkHTML(px){
@@ -2007,6 +2164,7 @@ async function registrarPedidoStock(){
     if(e3) toast('No se sumó al stock. Quedó en camino: márcalo en "Llegó a la tienda"');
     else { entro=true; if(!esHoy) await db.from('pedidos_stock').update({ recibido_at:fecha }).eq('id',ped.id); }
   }
+  if(entro) loadProductos().then(()=>avisoLlegaronPE(ped.id));   // ¿trae prendas que un cliente ya pagó?
   const msg = `${entro?'📥 INGRESO DE STOCK':'📥 PEDIDO PARA STOCK'} #${ped.folio}${t.consig?' · EN CONSIGNACIÓN':''}\n📅 ${fechaCorta(fecha)} · ${VENDEDOR}\n\n${lineasStock(items)}\n\n${t.consig?`🤝 Se paga cada prenda cuando se venda (a costo: ${money(t.costo)} en total)\n💵 *Ahora: envío ${money(t.envio)}*`:`💵 *A pagar a proveedora: ${money(t.total)}*\n   Prendas ${money(t.costo)} + Envío ${money(t.envio)}`}${notas?'\n\n📝 '+notas:''}\n\n🏬 Va a la tienda (no es venta)`;
   window._etqIngreso = items.map(i=>({sku:i.sku,n:i.cantidad}));
   cart=[]; STOCK_ENVIO=ENVIO.provincia; STOCK_LLEGO=true; STOCK_FECHA=fechaInput(new Date()); STOCK_CONSIG=null;
@@ -2070,6 +2228,7 @@ async function recibirStock(id){
   if(error){ toast(/PEDIDO_YA_RECIBIDO/.test(error.message)?'Ese pedido ya se había recibido':'Error: '+error.message); return; }
   toast('✅ Prendas sumadas al inventario');
   await loadProductos(); renderVender();
+  avisoLlegaronPE(id);
 }
 async function anularStock(id){
   const p=(window._stockCache||[]).find(x=>x.id===id); if(!p) return;
@@ -2659,6 +2818,10 @@ function pitido(ok){
 function escaneado(cod){
   const p=productoDeCodigo(cod);
   if(!p){ pitido(false); escMsg(`❌ Código no encontrado: <b>${(cod||'').replace(/</g,'&lt;')}</b>`, true); return null; }
+  if(MODO==='venta'){
+    const pend=PE_CACHE.filter(i=>i.sku===p.sku).sort((a,b)=>new Date(a.venta.fecha)-new Date(b.venta.fecha));
+    if(pend.length){ pitido(true); ofrecerEntregaPE(p,pend[0]); return p; }
+  }
   addCart(p.sku); pitido(true);
   const enCarrito=(cart.find(c=>c.sku===p.sku)||{}).cantidad||0;
   const aviso = MODO==='venta' && (p.stock||0)<enCarrito ? ` <span style="color:var(--yellow)">· ⚠ en el sistema hay ${Math.max(0,p.stock||0)}</span>` : '';

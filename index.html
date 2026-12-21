@@ -1073,7 +1073,7 @@ async function registrarVenta(){
   if(error){ toast('Error: '+error.message); btn.disabled=false; btn.textContent='✅ Registrar venta'; return; }
   const esLocal = esLocalVenta();
   const items = t.lineas.map(c=>({venta_id:vRow.id, sku:c.sku, nombre:c.nombre, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, es_local:esLocal, por_entregar:!!(esLocal && c.porEntregar)}));
-  const { error:eIt } = await db.from('venta_items').insert(items);
+  const { data:itGuard, error:eIt } = await db.from('venta_items').insert(items).select('id,venta_id,sku,nombre,talla,cantidad,por_entregar');
   if(eIt) alert('La venta #'+vRow.folio+' se guardó, pero no sus prendas: '+eIt.message+'\nAvísale a Homero.');
   // datos para compartir (incluyen COLOR, que no se guarda en venta_items)
   const shareItems = t.lineas.map(c=>({nombre:c.nombre, color:c.color, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, porEntregar:!!(esLocal && c.porEntregar)}));
@@ -1089,9 +1089,14 @@ async function registrarVenta(){
   }
   cart=[]; TIPO='local'; ENVIO_MODO='cliente'; DESC_TIPO='no'; COD_ENVIO=COD_ENVIOS[0]; ENTREGA='local'; PROMO_ON=true;
   if(esCOD || porEntregar.length) actualizarBadgeEnvios();
-  if(esMay){ MAY_SEL=''; MAY_ORIGEN='tienda'; MAY_COBRA_ENVIO=true; toast(`✅ Entrega #${folio} a ${may.nombre}: ${money(t.total)} · debe ${money(t.total-abono)}`); renderVender(); return; }
+  // Botón para mandarle a Patricia lo que hay que pedir, sin valores
+  const pedirIt=(itGuard||[]).filter(i=>i.por_entregar).map(i=>({...i, color:(productosCache.find(p=>p.sku===i.sku)||{}).color||'', venta:{folio, cliente_nombre:venta.cliente_nombre, fecha:vRow.fecha}}));
+  const btnP = pedirIt.length ? btnPedir(textoPedirPE(pedirIt),'📲 Pedir a Patricia lo que falta',pedirIt.map(i=>i.id)) : (!esLocal ? btnPedir(textoPedidoDirecto(venta,shareItems.map((x,k)=>({...x,sku:items[k].sku})),folio),'📲 Enviar el pedido a Patricia') : '');
+  const subP = pedirIt.length ? 'El cliente ya pagó. Toca para mandarle a Patricia las prendas que hay que pedir, sin precios y con el nombre del cliente.' : 'Toca para mandarle a Patricia el pedido, sin precios y con los datos del cliente.';
+  if(esMay){ MAY_SEL=''; MAY_ORIGEN='tienda'; MAY_COBRA_ENVIO=true; toast(`✅ Entrega #${folio} a ${may.nombre}: ${money(t.total)} · debe ${money(t.total-abono)}`); if(btnP) pantallaPedir(folio,subP,btnP); else renderVender(); return; }
   // Asesor → pantalla para compartir a Homero. Admin → solo confirma.
-  if(!ES_ADMIN) mostrarCompartir(folio, venta, shareItems);
+  if(!ES_ADMIN) mostrarCompartir(folio, venta, shareItems, pedirIt.length?btnP:'');
+  else if(btnP) pantallaPedir(folio,subP,btnP);
   else { toast('✅ Venta #'+folio+' registrada'); renderVender(); }
 }
 // Alimenta el CRM (mismo Supabase que usa crm-dashboard.html): cada venta de esta
@@ -1155,13 +1160,14 @@ function waLink(venta, items, folio){
   }
   return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
 }
-function mostrarCompartir(folio, venta, items){
+function mostrarCompartir(folio, venta, items, extra){
   document.getElementById('view').innerHTML = `
     <div class="card" style="text-align:center;margin-top:1.5rem">
       <div style="font-size:52px">✅</div>
       <h2 class="page" style="margin:.4rem 0">Venta #${folio} registrada</h2>
       <p class="muted" style="margin-bottom:1.3rem">Toca para compartir el detalle a Homero — se abrirá tu WhatsApp con el mensaje listo</p>
       <a class="btn btn-green" style="display:block;padding:1rem;text-decoration:none;font-size:16px" href="${waLink(venta,items,folio)}" target="_blank" rel="noopener">📲 Compartir a WhatsApp</a>
+      ${extra?`<div style="margin-top:.8rem">${extra}</div>`:''}
       <button class="btn btn-ghost" style="width:100%;margin-top:.8rem;padding:.85rem" onclick="renderVender()">➕ Registrar otra venta</button>
     </div>`;
 }
@@ -1172,7 +1178,7 @@ function mostrarCompartir(folio, venta, items){
 // Cuántas "ya llegaron" se calcula por SKU: pendientes + stock (si es negativo), asignadas a la venta más antigua.
 let PE_CACHE=[];   // pendientes, para que el escáner reconozca la prenda que ya pagó un cliente
 async function pePendientes(){
-  const { data, error } = await db.from('venta_items').select('id,venta_id,sku,nombre,talla,cantidad').eq('por_entregar',true).is('entregado_at',null);
+  const { data, error } = await db.from('venta_items').select('id,venta_id,sku,nombre,talla,cantidad,pedido_wa_at').eq('por_entregar',true).is('entregado_at',null);
   if(error) return PE_CACHE;
   if(!(data||[]).length){ PE_CACHE=[]; return []; }
   const ids=[...new Set(data.map(i=>i.venta_id))];
@@ -1216,6 +1222,56 @@ function peMarcarLlegadas(items){
   });
   items.forEach(i=>{ const p=productosCache.find(x=>x.sku===i.sku); i.color=(p||{}).color||''; });
 }
+// ── Pedir por WhatsApp (21 dic 2026, pedido de Homero): va al WhatsApp de Polos (Patricia), SIN valores y diciendo para quién es ──
+const waPedidos = () => (CONFIG.whatsapp_pedidos||'593982265740').replace(/\D/g,'');
+const waPedir = txt => `https://wa.me/${waPedidos()}?text=${encodeURIComponent(txt)}`;
+function lineaPedir(i, conPara){
+  const p=productosCache.find(x=>x.sku===i.sku)||i;
+  return `• ${i.cantidad}x ${nombreCorto(p)} · ${i.color||p.color||''}${i.talla&&!/^[uú]n/i.test(i.talla)?' · talla '+i.talla:''}${conPara?' → '+conPara:''}`;
+}
+// Lo que falta pedir de clientes que ya pagaron (agrupado por cliente)
+function textoPedirPE(items){
+  const g={}; items.forEach(i=>(g[i.venta_id]=g[i.venta_id]||[]).push(i));
+  const bloques=Object.values(g).map(its=>`👤 *Para ${(its[0].venta.cliente_nombre||'cliente').trim()}* · venta #${its[0].venta.folio}\n${its.map(i=>lineaPedir(i)).join('\n')}`);
+  return `🛒 *PEDIDO POR HACER*\nYa están pagadas y no hay en la tienda:\n\n${bloques.join('\n\n')}\n\n📦 Pedir a nombre de Homero, para la tienda en Quito.\n✅ Cuando lo pidas, ingrésalo en la app: Vender → Ingreso de mercadería → pedido en camino.`;
+}
+// Pedido de stock ya creado en la app: cada prenda dice si es de un cliente o para la tienda
+function textoPedidoStock(ped, items, pe){
+  const libres=(pe||[]).filter(i=>!i.llego).map(i=>({...i, queda:i.cantidad}));
+  const lineas=[];
+  items.forEach(it=>{ let n=it.cantidad;
+    libres.filter(x=>x.sku===it.sku).forEach(x=>{ const k=Math.min(n,x.queda); if(k>0){ lineas.push(lineaPedir({...it,cantidad:k},`para *${(x.venta.cliente_nombre||'cliente').trim()}* (venta #${x.venta.folio})`)); x.queda-=k; n-=k; } });
+    if(n>0) lineas.push(lineaPedir({...it,cantidad:n},'para la tienda'));
+  });
+  return `🛒 *PEDIDO PARA LA TIENDA #${ped.folio}*\n📅 ${fechaCorta(ped.fecha)}\n\n${lineas.join('\n')}\n\n📦 Pedir a nombre de Homero, para la tienda en Quito.\n✅ Ya está ingresado en la app: no lo crees otra vez, solo márcalo cuando llegue.`;
+}
+// Venta que la proveedora manda directo al cliente (dropshipping / contra entrega / mayorista enviado)
+function textoPedidoDirecto(venta, items, folio){
+  return `🛒 *PEDIDO PARA ENVIAR AL CLIENTE #${folio}*${venta.tipo==='contraentrega'?'\n🚚 Contra entrega (el monto a cobrar está en la app, en Envíos)':''}\n\n${items.map(i=>lineaPedir(i)).join('\n')}\n\n👤 *Para:* ${(venta.cliente_nombre||'—').trim()}${venta.cliente_telefono?'\n📞 '+venta.cliente_telefono:''}${venta.cedula?'\n🪪 CI: '+venta.cedula:''}\n📍 Ciudad: ${venta.ciudad||'—'}\n🏠 Dirección: ${venta.direccion||'—'}\n\n✅ La venta ya está en la app: no lo ingreses como stock.`;
+}
+async function marcarPedidoWA(ids){
+  const { error } = await db.from('venta_items').update({ pedido_wa_at:new Date().toISOString(), pedido_wa_por:VENDEDOR }).in('id',ids);
+  if(error){ toast('No se pudo anotar el envío: '+error.message); return; }
+  if(TAB==='envios' && ENV_VISTA==='pe') setTimeout(renderPorEntregar,600);
+}
+const btnPedir = (txt, etiqueta, ids, clase) => `<a class="btn ${clase||'btn-green'}" style="display:block;text-decoration:none;text-align:center;padding:.8rem" href="${waPedir(txt)}" target="_blank" rel="noopener"${ids&&ids.length?` onclick="marcarPedidoWA(${JSON.stringify(ids).replace(/"/g,'&quot;')})"`:''}>${etiqueta}</a>`;
+// Después de registrar una venta que hay que pedir
+function pantallaPedir(folio, sub, boton){
+  document.getElementById('view').innerHTML = `<div class="card" style="text-align:center;margin-top:1.5rem">
+      <div style="font-size:52px">✅</div><h2 class="page" style="margin:.4rem 0">Venta #${folio} registrada</h2>
+      <p class="muted" style="margin-bottom:1.1rem">${sub}</p>${boton}
+      <button class="btn btn-ghost" style="width:100%;margin-top:.8rem;padding:.85rem" onclick="renderVender()">➕ Registrar otra venta</button></div>`;
+}
+// ¿La prenda viene en un pedido de stock abierto? Se reparte por cantidad, primero a la venta más antigua
+async function peMarcarPedidos(items){
+  const f=items.filter(i=>!i.llego), skus=[...new Set(f.map(i=>i.sku))]; if(!skus.length) return;
+  const { data:pi } = await db.from('pedidos_stock_items').select('sku,cantidad,pedido_id').in('sku',skus);
+  const pids=[...new Set((pi||[]).map(x=>x.pedido_id))]; if(!pids.length) return;
+  const { data:ps } = await db.from('pedidos_stock').select('id,folio').in('id',pids).eq('estado','pedido');
+  const F={}; (ps||[]).forEach(p=>F[p.id]=p.folio);
+  const cupo=(pi||[]).filter(x=>F[x.pedido_id]).map(x=>({sku:x.sku,n:x.cantidad,folio:F[x.pedido_id]}));
+  f.sort((a,b)=>new Date(a.venta.fecha)-new Date(b.venta.fecha)).forEach(i=>{ const c=cupo.find(x=>x.sku===i.sku && x.n>=i.cantidad); if(c){ c.n-=i.cantidad; i.pedido=c.folio; } });
+}
 const peCorto = n => (n||'').replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Cuello Redondo','Redonda');
 const peTel = t => { let d=(t||'').replace(/\D/g,''); if(d.startsWith('0')) d='593'+d.slice(1); else if(d.length===9) d='593'+d; return d; };
 async function pintarBannerPE(){
@@ -1236,24 +1292,15 @@ async function renderPorEntregar(){
   const pe=await pePendientes();
   if(!productosCache.length) await loadProductos();
   peMarcarLlegadas(pe);
-  // ¿viene en algún pedido de stock abierto?
-  const skus=[...new Set(pe.map(i=>i.sku))], enPedido={};
-  if(skus.length){
-    const { data:pi } = await db.from('pedidos_stock_items').select('sku,pedido_id').in('sku',skus);
-    const pids=[...new Set((pi||[]).map(x=>x.pedido_id))];
-    if(pids.length){
-      const { data:ps } = await db.from('pedidos_stock').select('id,folio').in('id',pids).eq('estado','pedido');
-      const F={}; (ps||[]).forEach(p=>F[p.id]=p.folio);
-      (pi||[]).forEach(x=>{ if(F[x.pedido_id]) (enPedido[x.sku]=enPedido[x.sku]||new Set()).add(F[x.pedido_id]); });
-    }
-  }
+  await peMarcarPedidos(pe);
   window._peCache=pe;
   const porVenta={}; pe.forEach(i=>(porVenta[i.venta_id]=porVenta[i.venta_id]||[]).push(i));
   const ventas=Object.values(porVenta).sort((a,b)=>new Date(a[0].venta.fecha)-new Date(b[0].venta.fecha));
   const n=pe.reduce((s,i)=>s+i.cantidad,0), listas=pe.filter(i=>i.llego).reduce((s,i)=>s+i.cantidad,0);
-  const sinPedido=pe.filter(i=>!i.llego && !enPedido[i.sku]).reduce((s,i)=>s+i.cantidad,0);
+  const porPedir=pe.filter(i=>!i.llego && !i.pedido && !i.pedido_wa_at), sinPedido=porPedir.reduce((s,i)=>s+i.cantidad,0);
   const estado=i=> i.llego ? `<span style="color:var(--green)">✅ Ya está en la tienda</span>`
-    : enPedido[i.sku] ? `<span class="muted">⏳ Viene en el pedido #${[...enPedido[i.sku]].join(', #')}</span>`
+    : i.pedido ? `<span class="muted">⏳ Viene en el pedido #${i.pedido}</span>`
+    : i.pedido_wa_at ? `<span style="color:var(--yellow)">📲 Enviada a Patricia el ${fechaCorta(i.pedido_wa_at)} · todavía no está en un pedido</span>`
     : `<span style="color:var(--red)">⚠️ No está en ningún pedido: hay que pedirla</span>`;
   v.innerHTML = envTabsHTML() + `
     <h2 class="page">Por entregar <span class="muted" style="font-size:13px">· pagadas, el cliente aún no las tiene</span></h2>
@@ -1264,6 +1311,7 @@ async function renderPorEntregar(){
     </div>
     <div class="muted" style="font-size:12px;margin-bottom:.6rem">Se marcan al registrar la venta: en el carrito toca «¿No hay aquí? Marcar por entregar». Pídelas en tus pedidos de stock como siempre. Cuando llegue el pedido, márcalo como recibido, ponle la etiqueta a la prenda y escanéala: el sistema reconoce que es de ese cliente y registra la entrega (no se vuelve a descontar del stock).</div>
     ${ventas.length?`<button class="btn btn-gold btn-scan" style="width:100%;margin-bottom:.8rem" onclick="MODO='venta';go('vender');setTimeout(abrirEscaner,300)">📷 Escanear etiqueta para entregar</button>`:''}
+    ${porPedir.length?`<div style="margin-bottom:.8rem">${btnPedir(textoPedirPE(porPedir), `📲 Enviar a Patricia lo que falta pedir (${sinPedido})<br><small style="font-weight:400">sin precios · dice para qué cliente es cada prenda</small>`, porPedir.map(i=>i.id))}</div>`:''}
     ${!ventas.length?'<div class="empty">No hay prendas por entregar 🎉</div>':ventas.map(its=>{
       const x=its[0].venta, fecha=new Date(x.fecha).toLocaleDateString('es-EC',{weekday:'short',day:'numeric',month:'short'});
       const tel=peTel(x.cliente_telefono), llegaron=its.filter(i=>i.llego);
@@ -1276,7 +1324,7 @@ async function renderPorEntregar(){
         <div class="grid2" style="margin-top:.5rem">
           ${llegaron.length && tel ? `<a class="btn btn-ghost" style="text-decoration:none;text-align:center" href="https://wa.me/${tel}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">💬 Avisar que llegó</a>` : '<span></span>'}
           ${its.length>1?`<button class="btn btn-green" onclick="entregarPE(${JSON.stringify(its.map(i=>i.id)).replace(/"/g,'&quot;')})">✅ Entregó todo</button>`:'<span></span>'}
-        </div></div>`;
+        </div>${(()=>{ const fp=its.filter(i=>!i.llego && !i.pedido); return fp.length?`<div style="margin-top:.5rem">${btnPedir(textoPedirPE(fp), fp.every(i=>i.pedido_wa_at)?'📲 Volver a enviar a Patricia':'📲 Pedir solo lo de este cliente', fp.map(i=>i.id), 'btn-ghost')}</div>`:''; })()}</div>`;
     }).join('')}`;
   actualizarBadgeEnvios();
 }
@@ -2259,6 +2307,7 @@ async function registrarPedidoStock(){
   if(entro) loadProductos().then(()=>avisoLlegaronPE(ped.id));   // ¿trae prendas que un cliente ya pagó?
   const msg = `${entro?'📥 INGRESO DE STOCK':'📥 PEDIDO PARA STOCK'} #${ped.folio}${t.consig?' · EN CONSIGNACIÓN':''}\n📅 ${fechaCorta(fecha)} · ${VENDEDOR}\n\n${lineasStock(items)}\n\n${t.consig?`🤝 Se paga cada prenda cuando se venda (a costo: ${money(t.costo)} en total)\n💵 *Ahora: envío ${money(t.envio)}*`:`💵 *A pagar a proveedora: ${money(t.total)}*\n   Prendas ${money(t.costo)} + Envío ${money(t.envio)}`}${notas?'\n\n📝 '+notas:''}\n\n🏬 Va a la tienda (no es venta)`;
   window._etqIngreso = items.map(i=>({sku:i.sku,n:i.cantidad}));
+  let txtPat=''; if(!entro){ const pe=await pePendientes(); peMarcarLlegadas(pe); txtPat=textoPedidoStock({...ped,fecha},items,pe); }
   cart=[]; STOCK_ENVIO=ENVIO.provincia; STOCK_LLEGO=true; STOCK_FECHA=fechaInput(new Date()); STOCK_CONSIG=null;
   document.getElementById('view').innerHTML = `
     <div class="card" style="text-align:center;margin-top:1.5rem">
@@ -2266,6 +2315,7 @@ async function registrarPedidoStock(){
       <h2 class="page" style="margin:.4rem 0">${entro?'Ingreso':'Pedido'} de stock #${ped.folio} registrado</h2>
       <p class="muted" style="margin-bottom:1.3rem">${t.unidades} prenda(s) · ${money(t.total)} a la proveedora. ${entro?'Ya están en el inventario.':'Cuando llegue, márcalo en "Llegó a la tienda" y se suma al inventario.'}</p>
       <a class="btn btn-green" style="display:block;padding:1rem;text-decoration:none;font-size:16px" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">📲 Enviar referencia por WhatsApp</a>
+      ${entro?'':`<div style="margin-top:.8rem">${btnPedir(txtPat,'📲 Enviar a Patricia para que lo pida<br><small style="font-weight:400">sin precios · dice para quién es</small>')}</div>`}
       <button class="btn btn-gold" style="width:100%;margin-top:.8rem;padding:.85rem" onclick="abrirEtiquetas(window._etqIngreso, '🏷️ Etiquetas del stock #${ped.folio}')">🏷️ Imprimir etiquetas de estas prendas</button>
       <button class="btn btn-ghost" style="width:100%;margin-top:.8rem;padding:.85rem" onclick="renderVender()">← Volver</button>
     </div>`;
@@ -2281,6 +2331,7 @@ async function renderStockLista(){
   window._stockItems=its;
   const corto=n=>(n||'').replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Cuello Redondo','Redonda');
   const detalle=p=>itemsDe(p.id).map(i=>`${i.cantidad}x ${corto(i.nombre)} · ${i.color||''} · ${i.talla||''}`).join('<br>');
+  const peS = await pePendientes(); peMarcarLlegadas(peS);
   const veo = p => !SOLO_TIPOS[VENDEDOR] || p.proveedor==='dani';      // Dani solo ve los pedidos de gorras
   const enCamino=peds.filter(p=>p.estado==='pedido' && veo(p));
   // Por pagar a la proveedora, agrupado por semana (lunes a domingo)
@@ -2297,7 +2348,7 @@ async function renderStockLista(){
       <div class="grid2" style="margin-top:.5rem">
         <button class="btn btn-green" onclick="recibirStock('${p.id}')">✅ Llegó a la tienda</button>
         <button class="btn btn-ghost" onclick="anularStock('${p.id}')">✖ No llegó / anular</button>
-      </div><button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="etiquetasPedido('${p.id}')">🏷️ Etiquetas</button></div>`).join(''):'<div class="empty" style="padding:1rem">No hay pedidos en camino</div>'}
+      </div><button class="btn btn-ghost" style="width:100%;margin-top:.5rem" onclick="etiquetasPedido('${p.id}')">🏷️ Etiquetas</button><div style="margin-top:.5rem">${btnPedir(textoPedidoStock(p,itemsDe(p.id),peS),'📲 Enviar a Patricia (sin precios)',null,'btn-ghost')}</div></div>`).join(''):'<div class="empty" style="padding:1rem">No hay pedidos en camino</div>'}
     <h2 class="page" style="margin-top:1.4rem">💵 Por pagar a la proveedora <span class="muted" style="font-size:12px">· solo lo que entró a stock</span></h2>
     ${Object.keys(semanas).length?Object.keys(semanas).sort().map(k=>{ const ls=semanas[k], tot=ls.reduce((s,p)=>s+montoPedido(p),0), ini=new Date(k), fin=new Date(ini); fin.setDate(fin.getDate()+6);
       return `<div class="card"><div class="row" style="justify-content:space-between"><b>Semana ${fechaCorta(ini)} – ${fechaCorta(fin)}</b><b style="color:var(--gold)">${money(tot)}</b></div>

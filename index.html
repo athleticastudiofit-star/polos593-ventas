@@ -123,6 +123,12 @@ details.mas>summary::before{content:'➕ '}details.mas[open]>summary::before{con
 .pe-btn.on{border:1px solid var(--yellow);color:var(--yellow);font-weight:600}
 .pe-item{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.45rem 0;border-top:1px solid var(--border);font-size:13px}
 .qtybox{display:flex;align-items:center;gap:.3rem}
+.dev-it{border:1px solid var(--border);border-radius:10px;padding:.6rem;margin-bottom:.5rem;background:var(--surface)}
+.dev-it.on{border-color:var(--gold)}
+.dev-it.marca:not(.on){border-style:dashed;border-color:var(--gold)}
+.dev-seg{flex-wrap:wrap}
+.dev-seg button{flex:1 1 45%}
+.dev-nota{font-size:12px;margin-top:.45rem;color:var(--yellow)}
 .qtybox button{width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:16px;font-weight:700}
 .seg{display:flex;gap:.4rem}
 .seg button{flex:1;padding:.6rem;border-radius:9px;border:1px solid var(--border);background:var(--surface2);color:var(--soft);font-weight:600}
@@ -353,7 +359,7 @@ async function renderVender(){
   v.innerHTML='<div class="empty">Cargando…</div>';
   await Promise.all([loadProductos(), cargarConfigCuentas()]);
   v.innerHTML = `
-    <div id="cod-banner"></div><div id="pe-banner"></div>
+    ${saldoBannerHTML()}<div id="cod-banner"></div><div id="pe-banner"></div>
     <div class="seg" style="margin-bottom:1rem">
       <button class="${MODO==='venta'?'on':''}" onclick="setModo('venta')">🧾 Venta a un cliente<br><small style="font-weight:400;font-size:11px">local · dropshipping · contra entrega</small></button>
       <button class="${MODO==='stock'?'on':''}" onclick="setModo('stock')">📥 Ingreso de mercadería<br><small style="font-weight:400;font-size:11px">sin cliente · entra al stock</small></button>
@@ -1013,6 +1019,8 @@ function calcTotales(){
     ${descuentoMonto<0?`<div class="totline"><span class="muted">Ajuste por precio final</span><span>+${money(-descuentoMonto)}</span></div>`:''}
     ${TIPO==='mayorista'&&MAY_ORIGEN==='proveedora'?`<div class="totline"><span class="muted">Envío ${MAY_COBRA_ENVIO?'que le cobras':'(lo asumes tú)'}</span><span>${MAY_COBRA_ENVIO?money(envioCobrado):'-'+money(costoEnvio)}</span></div>`:''}
     <div class="totline big"><span>${TIPO==='contraentrega'?'Total que cobra Pardux al entregar':'Total a cobrar'}</span><span>${money(total)}</span></div>
+    ${SALDO_DEV&&MODO==='venta'&&TIPO!=='contraentrega'?`<div class="totline"><span class="muted">🎟 Saldo a favor (devolución #${SALDO_DEV.folio})</span><span style="color:var(--green)">-${money(Math.min(SALDO_DEV.monto,total))}</span></div>
+      <div class="totline big"><span>${total>=SALDO_DEV.monto?'Cobrar en caja':'Le sobra de saldo'}</span><span>${money(Math.abs(total-SALDO_DEV.monto))}</span></div>`:''}
     ${TIPO==='mayorista'?(()=>{ const ab=Math.min(total,Math.max(0,parseFloat((document.getElementById('may-abono')||{}).value)||0)); return `<div class="totline"><span class="muted">Te pagó ahora</span><span>${money(ab)}</span></div><div class="totline"><span>Queda debiendo de esta entrega</span><b style="color:var(--yellow)">${money(total-ab)}</b></div>`; })():''}
     ${ES_ADMIN?`<div class="totline"><span class="muted">Tu ganancia${TIPO==='contraentrega'?' (estimada, antes del costo Pardux)':''}</span><span class="gain">${money(ganancia)}</span></div>`:''}`;
   return {subtotal,costo,descuentoMonto,descTipo,descVal,costoEnvio,envioCobrado,total,ganancia,lineas:PR.lineas,promos:PR.promos,ahorro:PR.ahorro};
@@ -1045,6 +1053,9 @@ async function registrarVenta(){
   btn.disabled=true; btn.textContent='Guardando…';
   const t=calcTotales();
   const esCOD = TIPO==='contraentrega';
+  // Saldo a favor de una devolución (cambio / saldo): la venta se registra a precio completo y la nota dice cuánto se pagó con el saldo
+  const saldo = SALDO_DEV && !esCOD ? SALDO_DEV : null;
+  if(saldo && t.total < saldo.monto && !confirm(`El saldo es ${money(saldo.monto)} y la venta ${money(t.total)}: le sobran ${money(saldo.monto-t.total)}.\nEl saldo queda usado completo: devuélvele la diferencia o agrega otra prenda.\n¿Registrar igual?`)){ btn.disabled=false; btn.textContent='✅ Registrar venta'; return; }
   const conEnvio = TIPO==='dropshipping' || esCOD;
   const esEntrega = TIPO==='local' && ENTREGA==='entrega_quito';
   const zona = TIPO==='dropshipping'? document.getElementById('zona').value : (esCOD ? 'pardux' : (esEntrega ? 'entrega_quito' : (esMay && MAY_ORIGEN==='proveedora' ? 'provincia' : null)));
@@ -1069,12 +1080,22 @@ async function registrarVenta(){
   const abono = esMay ? Math.min(t.total, Math.max(0, parseFloat(document.getElementById('may-abono').value)||0)) : 0;
   if(esMay){ venta.mayorista_id = may.id; if(!(abono>0)) venta.metodo_pago='Crédito'; }
   if(esCOD){ venta.estado_envio='por_despachar'; venta.estado_envio_at=new Date().toISOString(); }
+  if(saldo){
+    if(!venta.cliente_nombre) venta.cliente_nombre=saldo.cliente||null;
+    if(!venta.cliente_telefono) venta.cliente_telefono=saldo.tel||null;
+    venta.notas=[venta.notas, `🎟 Pagó ${money(Math.min(saldo.monto,t.total))} con el saldo de la devolución #${saldo.folio}`].filter(Boolean).join(' · ');
+  }
   const { data:vRow, error } = await db.from('ventas').insert(venta).select().single();
   if(error){ toast('Error: '+error.message); btn.disabled=false; btn.textContent='✅ Registrar venta'; return; }
   const esLocal = esLocalVenta();
   const items = t.lineas.map(c=>({venta_id:vRow.id, sku:c.sku, nombre:c.nombre, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, es_local:esLocal, por_entregar:!!(esLocal && c.porEntregar)}));
   const { data:itGuard, error:eIt } = await db.from('venta_items').insert(items).select('id,venta_id,sku,nombre,talla,cantidad,por_entregar');
   if(eIt) alert('La venta #'+vRow.folio+' se guardó, pero no sus prendas: '+eIt.message+'\nAvísale a Homero.');
+  if(saldo){
+    const { error:eS } = await db.from('devoluciones').update({ saldo_usado_at:new Date().toISOString(), saldo_usado_venta:vRow.folio, saldo_usado_por:VENDEDOR }).eq('id',saldo.id).is('saldo_usado_at',null);
+    if(eS) toast('No se pudo marcar el saldo como usado: hazlo en Envíos → Devoluciones');
+    SALDO_DEV=null;
+  }
   // datos para compartir (incluyen COLOR, que no se guarda en venta_items)
   const shareItems = t.lineas.map(c=>({nombre:c.nombre, color:c.color, talla:c.talla, cantidad:c.cantidad, precio_unit:c.precio_unit, costo_unit:c.costo_unit, porEntregar:!!(esLocal && c.porEntregar)}));
   venta.direccion = direccion;
@@ -1178,8 +1199,9 @@ function mostrarCompartir(folio, venta, items, extra){
 // Cuántas "ya llegaron" se calcula por SKU: pendientes + stock (si es negativo), asignadas a la venta más antigua.
 let PE_CACHE=[];   // pendientes, para que el escáner reconozca la prenda que ya pagó un cliente
 async function pePendientes(){
-  const { data, error } = await db.from('venta_items').select('id,venta_id,sku,nombre,talla,cantidad,pedido_wa_at').eq('por_entregar',true).is('entregado_at',null);
+  let { data, error } = await db.from('venta_items').select('id,venta_id,sku,nombre,talla,cantidad,devuelto,pedido_wa_at').eq('por_entregar',true).is('entregado_at',null);
   if(error) return PE_CACHE;
+  data=(data||[]).map(i=>({...i, cantidad:i.cantidad-(+i.devuelto||0)})).filter(i=>i.cantidad>0);   // lo cancelado en una devolución ya no se entrega
   if(!(data||[]).length){ PE_CACHE=[]; return []; }
   const ids=[...new Set(data.map(i=>i.venta_id))];
   const { data:vs } = await db.from('ventas').select('id,folio,fecha,cliente_nombre,cliente_telefono,vendedor,anulada').in('id',ids);
@@ -1383,6 +1405,7 @@ async function renderEnvios(){
   const v=document.getElementById('view');
   if(ENV_VISTA==='cambios'){ v.innerHTML=envTabsHTML()+'<div class="empty">Cargando cambios…</div>'; return renderCambios(); }
   if(ENV_VISTA==='pe'){ v.innerHTML=envTabsHTML()+'<div class="empty">Cargando prendas por entregar…</div>'; return renderPorEntregar(); }
+  if(ENV_VISTA==='dev'){ v.innerHTML=envTabsHTML()+'<div class="empty">Cargando devoluciones…</div>'; return renderDevoluciones(); }
   v.innerHTML='<div class="empty">Cargando envíos…</div>';
   const { data, error } = await db.from('ventas').select('*').eq('tipo','contraentrega').order('fecha',{ascending:false}).limit(300);
   if(error){ v.innerHTML=`<div class="card"><b>No se pudo cargar Envíos</b><div class="muted" style="margin-top:.4rem">${error.message}</div></div>`; return; }
@@ -1687,7 +1710,7 @@ async function renderReportes(){
   const colorBySku={}; productosCache.forEach(p=>colorBySku[p.sku]=p.color);
   // agregados de lo más vendido
   const porSku={}, porTalla={};
-  items.forEach(i=>{ porSku[i.sku]=porSku[i.sku]||{nombre:i.nombre,talla:i.talla,color:colorBySku[i.sku]||'',qty:0}; porSku[i.sku].qty+=i.cantidad; porTalla[i.talla]=(porTalla[i.talla]||0)+i.cantidad; });
+  items.forEach(i=>{ porSku[i.sku]=porSku[i.sku]||{nombre:i.nombre,talla:i.talla,color:colorBySku[i.sku]||'',qty:0}; const q=i.cantidad-(+i.devuelto||0); porSku[i.sku].qty+=q; porTalla[i.talla]=(porTalla[i.talla]||0)+q; });   // lo devuelto no cuenta como vendido
   const topSku=Object.entries(porSku).sort((a,b)=>b[1].qty-a[1].qty).slice(0,8);
   const maxQty=Math.max(1,...topSku.map(s=>s[1].qty));
   const topTalla=Object.entries(porTalla).sort((a,b)=>b[1]-a[1]);
@@ -1722,12 +1745,16 @@ async function renderReportes(){
   });
   const dias=Object.entries(porDia).sort((a,b)=>b[0].localeCompare(a[0]));
   const maxIng=Math.max(1,...dias.map(d=>d[1].ing));
-  // devoluciones del rango (tabla nueva; si no existe aún, devs=[])
-  const { data:devsData } = await db.from('devoluciones').select('*')
+  // Devoluciones del rango (por la fecha en que se devolvió; sin las anuladas). Todas descuentan de las ventas:
+  // reembolso = plata devuelta; cambio y saldo a favor = la prenda nueva se registra como venta a precio completo.
+  // Ganancia: se pierde lo cobrado y se recupera el costo de lo que volvió a la tienda.
+  const { data:devsData } = await db.from('devoluciones').select('*').is('anulada_at',null)
     .gte('fecha',REP_DESDE.toISOString()).lte('fecha',REP_HASTA.toISOString()).order('fecha',{ascending:false});
   const devs=devsData||[];
   const devMonto=devs.reduce((s,d)=>s+(+d.monto||0),0);
-  const devUnid=devs.reduce((s,d)=>s+((Array.isArray(d.items)?d.items:[]).reduce((a,i)=>a+(+i.cantidad||0),0)),0);
+  const devGan=devs.reduce((s,d)=>s+(+d.monto||0)-(+d.costo_recuperado||0),0);
+  const devUnid=devs.reduce((s,d)=>s+devPrendas(d),0);
+  const devReemb=devs.filter(d=>(d.resolucion||'reembolso')==='reembolso').reduce((s,d)=>s+(+d.monto||0),0);
   const corto=n=>(n||'').replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Camisa Rayada Polo Ralph Lauren','Camisa rayada').replace('Polo Piqué Ralph Lauren','Polo piqué').replace('Cuello Redondo','Redonda');
 
   v.innerHTML = `
@@ -1745,8 +1772,8 @@ async function renderReportes(){
     </div>
     <div class="kpis">
       <div class="kpi"><div class="l">Ventas</div><div class="v">${ventasCob.length}</div></div>
-      <div class="kpi"><div class="l">Ingresos</div><div class="v">${money(ingresos)}</div></div>
-      <div class="kpi"><div class="l">Ganancia</div><div class="v gain">${money(ganancia)}</div></div>
+      <div class="kpi"><div class="l">Ingresos${devs.length?' netos':''}</div><div class="v">${money(ingresos-devMonto)}</div>${devs.length?`<div class="muted" style="font-size:11px">${money(ingresos)} − ${money(devMonto)} devuelto</div>`:''}</div>
+      <div class="kpi"><div class="l">Ganancia${devs.length?' neta':''}</div><div class="v gain">${money(ganancia-devGan)}</div>${devs.length?`<div class="muted" style="font-size:11px">${money(ganancia)} − ${money(devGan)} por devoluciones</div>`:''}</div>
       <div class="kpi"><div class="l">Descuentos dados</div><div class="v" style="color:var(--red);font-size:20px">${money(descuentos)}</div></div>
     </div>
     <div class="card">
@@ -1760,7 +1787,7 @@ async function renderReportes(){
             <span><b>#${x.folio}</b> <span class="badge ${TIPO_BADGE(x.tipo)[0]}">${TIPO_BADGE(x.tipo)[2]}</span>${x.zona_envio==='entrega_quito'?' 🛵':''}${x.tipo==='contraentrega'&&!COD_COBRADO(x)?' <small class="muted">en tránsito</small>':''} <small class="muted">${cuando} · ${x.vendedor||'—'}</small></span>
             <b>${money(x.total)}</b>
           </div>
-          <div style="font-size:13px;margin-top:.2rem">${its.map(i=>`${i.cantidad}× ${corto(i.nombre)}${colorBySku[i.sku]?' '+colorBySku[i.sku]:''} <b>${i.talla||''}</b>`).join(' · ')||'<span class="muted">sin prendas registradas</span>'}</div>
+          <div style="font-size:13px;margin-top:.2rem">${its.map(i=>`${i.cantidad}× ${corto(i.nombre)}${colorBySku[i.sku]?' '+colorBySku[i.sku]:''} <b>${i.talla||''}</b>${+i.devuelto?` <span style="color:var(--red);font-size:12px">↩️ ${i.devuelto>=i.cantidad?'devuelta':i.devuelto+' devuelta'+(i.devuelto>1?'s':'')}</span>`:''}`).join(' · ')||'<span class="muted">sin prendas registradas</span>'}</div>
           ${[x.cliente_nombre,x.ciudad].filter(Boolean).length?`<div class="muted" style="font-size:12px">${[x.cliente_nombre,x.ciudad].filter(Boolean).join(' · ')}${ES_ADMIN?` · ganancia <span class="gain">${money(x.ganancia)}</span>`:''}</div>`:''}
         </div>`; }).join('')}
       ${ventas.length>60?`<div class="muted" style="font-size:12px;margin-top:.4rem">… y ${ventas.length-60} más. Achica el rango de fechas para verlas.</div>`:''}
@@ -1775,14 +1802,16 @@ async function renderReportes(){
     ${devs.length ? `
     <div class="card" style="border-left:3px solid var(--red)">
       <b>↩️ Devoluciones</b> <span class="muted" style="font-size:12px">— ${devs.length} devolución(es) · ${devUnid} prenda(s)</span>
-      <div class="totline" style="margin-top:.5rem"><span class="muted">Total devuelto al cliente</span><span style="color:var(--red)">-${money(devMonto)}</span></div>
+      <div class="totline" style="margin-top:.5rem"><span class="muted">Ingresos de ventas</span><span>${money(ingresos)}</span></div>
+      <div class="totline"><span class="muted">Devoluciones${devReemb<devMonto?` (${money(devReemb)} en plata, ${money(devMonto-devReemb)} en cambios y saldos)`:''}</span><span style="color:var(--red)">-${money(devMonto)}</span></div>
       <div class="totline big"><span>Ingresos netos</span><span>${money(ingresos-devMonto)}</span></div>
       <div style="margin-top:.6rem;border-top:1px solid var(--border);padding-top:.4rem">
       ${devs.map(d=>`<div style="font-size:12px;padding:.3rem 0;border-bottom:1px solid var(--border)">
-        <b>Venta #${d.venta_folio}</b> · ${new Date(d.fecha).toLocaleDateString('es-EC',{day:'numeric',month:'short'})} · ${d.vendedor||''} <span style="color:var(--red)">-${money(d.monto)}</span>
-        <div class="muted">${(Array.isArray(d.items)?d.items:[]).map(i=>`${i.cantidad}x ${corto(i.nombre)} ${i.talla||''}`).join(', ')}${d.motivo?' · '+d.motivo:''}${d.repuso_stock?' · ↩ stock repuesto':''}</div>
+        <b>Dev. #${d.folio}</b> · venta #${d.venta_folio} · ${new Date(d.fecha).toLocaleDateString('es-EC',{day:'numeric',month:'short'})} · ${cbEsc(d.cliente_nombre||'')} <span style="color:var(--red)">-${money(d.monto)}</span>
+        <div class="muted">${devItems(d).map(i=>`${i.cantidad}x ${corto(i.nombre)} ${cbEsc(i.color||'')} ${cbEsc(i.talla||'')}`).join(', ')} · ${DEV_RES[d.resolucion]||DEV_RES.reembolso}${d.motivo?' · '+(DEV_MOTIVOS[d.motivo]||cbEsc(d.motivo)):''}${devAlStock(d)?' · ↩ '+devAlStock(d)+' al stock':''}</div>
       </div>`).join('')}
       </div>
+      <button class="btn btn-ghost" style="width:100%;margin-top:.6rem" onclick="ENV_VISTA='dev';go('envios')">Ver todas las devoluciones</button>
     </div>` : ''}
     <div class="card">
       <b>Ventas día a día</b>
@@ -1896,12 +1925,13 @@ function verVenta(id){
     ${v.tipo!=='local'&&v.notas?`<div style="font-size:13px;margin-bottom:.6rem">🏠 <b>Dirección:</b> ${v.notas}</div>`:''}
     ${v.tipo==='contraentrega'?`<div style="font-size:13px;margin-bottom:.6rem">🚚 <b>Pardux:</b> ${(EST_ENVIO[v.estado_envio]||EST_ENVIO.por_despachar).txt}${v.guia_envio?` · guía <b>${v.guia_envio}</b>`:''}${v.tracking_url?` · <a href="${v.tracking_url}" target="_blank" rel="noopener" style="color:var(--gold)">seguimiento ↗</a>`:''}</div>`:''}
     <div style="border-top:1px solid var(--border);padding-top:.5rem">
-    ${its.map(i=>`<div class="totline"><span>${i.cantidad}x ${i.nombre.replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Camisa Rayada Polo Ralph Lauren','Camisa rayada').replace('Cuello Redondo','Redonda')}${((productosCache.find(p=>p.sku===i.sku)||{}).color)?' '+productosCache.find(p=>p.sku===i.sku).color:''} ${i.talla||''}</span><span>${money(i.precio_unit*i.cantidad)}</span></div>`).join('')||'<div class="muted">Sin items</div>'}
+    ${its.map(i=>`<div class="totline"><span>${i.cantidad}x ${i.nombre.replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Camisa Rayada Polo Ralph Lauren','Camisa rayada').replace('Cuello Redondo','Redonda')}${((productosCache.find(p=>p.sku===i.sku)||{}).color)?' '+productosCache.find(p=>p.sku===i.sku).color:''} ${i.talla||''}</span><span>${money(i.precio_unit*i.cantidad)}</span></div>${+i.devuelto?`<div style="font-size:12px;color:var(--red);margin:-.2rem 0 .3rem">↩️ ${i.devuelto>=i.cantidad?(i.cantidad>1?'Todas devueltas':'Devuelta'):i.devuelto+' de '+i.cantidad+' devuelta'+(i.devuelto>1?'s':'')}</div>`:''}`).join('')||'<div class="muted">Sin items</div>'}
     </div>
     ${v.descuento_monto>0?`<div class="totline" style="color:var(--red)"><span>Descuento</span><span>-${money(v.descuento_monto)}</span></div>`:''}
     ${v.descuento_monto<0?`<div class="totline"><span>Ajuste por precio final</span><span>+${money(-v.descuento_monto)}</span></div>`:''}
     ${v.tipo!=='local'?`<div class="totline"><span class="muted">Envío</span><span>${money(v.envio_cobrado)}</span></div>`:''}
     <div class="totline big"><span>Total</span><span>${money(v.total)}</span></div>
+    <div id="vv-devs"></div>
     ${ES_ADMIN?`<div class="totline"><span class="muted">Ganancia</span><span class="gain">${money(v.ganancia)}</span></div>`:''}
     ${(()=>{
       if(sinComAsesor(v.vendedor)) return '';
@@ -1920,75 +1950,353 @@ function verVenta(id){
     ${ES_ADMIN?`<button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.7rem" onclick="abrirDevolucion('${id}')">↩️ Registrar devolución</button>`:''}
     ${ES_ADMIN?`<button class="btn btn-red" style="width:100%;margin-top:.6rem;padding:.7rem" onclick="eliminarVenta('${id}')">🗑 Eliminar venta</button>`:''}`;
   showModal(html);
+  if(its.some(i=>+i.devuelto)) vvDevoluciones(id, v.total);
+}
+// Detalle de venta: qué se devolvió y cuánto quedó la venta
+async function vvDevoluciones(id, total){
+  const { data } = await db.from('devoluciones').select('*').eq('venta_id',id).is('anulada_at',null).order('fecha');
+  const el=document.getElementById('vv-devs'); if(!el || !(data||[]).length) return;
+  const m=data.reduce((s,d)=>s+(+d.monto||0),0);
+  el.innerHTML = data.map(d=>`<div class="totline" style="color:var(--red)"><span>↩️ Devolución #${d.folio} · ${fechaCorta(d.fecha)} <small class="muted">${DEV_RES[d.resolucion]||''}</small></span><span>-${money(d.monto)}</span></div>
+    <div class="muted" style="font-size:12px;margin:-.2rem 0 .3rem">${devItems(d).map(i=>`${i.cantidad}x ${cbEsc(peCorto(i.nombre))} ${cbEsc(i.color||'')} ${cbEsc(i.talla||'')} (${(DEV_DEST[i.destino]||'').replace(/^\S+ /,'')})`).join(', ')}${d.motivo?' · '+(DEV_MOTIVOS[d.motivo]||cbEsc(d.motivo)):''}</div>`).join('')
+    + `<div class="totline big"><span>Queda la venta en</span><span>${money(total-m)}</span></div>`;
 }
 function showModal(html){ document.getElementById('modal-box').innerHTML=html; document.getElementById('modal').classList.add('open'); }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }
 
-// ════════════ DEVOLUCIONES (admin) ════════════
-// Formulario: elegir qué prendas y cuántas devolver de una venta.
-function abrirDevolucion(ventaId){
-  const v=(window._ventasCache||[]).find(x=>x.id===ventaId); if(!v) return;
-  const its=(window._itemsByVenta||{})[ventaId]||[];
-  const corto=n=>(n||'').replace('Camisa Manga Larga Polo Ralph Lauren','Camisa').replace('Cuello Redondo','Redonda');
-  const filas=its.map((i,idx)=>`
-    <div class="totline" style="align-items:center">
-      <span style="flex:1">${corto(i.nombre)} ${i.talla||''} <span class="muted">(${i.cantidad} vend · ${money(i.precio_unit)})</span></span>
-      <div class="qtybox">
-        <button onclick="devQ(${idx},-1,${i.cantidad})">−</button>
-        <span id="devq-${idx}" data-q="0" data-precio="${i.precio_unit}" data-sku="${i.sku}" data-max="${i.cantidad}" style="min-width:22px;text-align:center">0</span>
-        <button onclick="devQ(${idx},1,${i.cantidad})">+</button>
-      </div>
-    </div>`).join('');
-  const html=`
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem">
-      <h3 style="font-size:17px">↩️ Devolución — Venta #${v.folio}</h3>
-      <button onclick="verVenta('${ventaId}')" class="btn btn-ghost" style="padding:.3rem .7rem">✕</button>
+// ════════════ DEVOLUCIONES (23 dic 2026, pedido de Homero) ════════════
+// «Cuando hay alguna devolución pueda buscar qué cliente fue y que esa mercadería vuelva a ingresar a stock.»
+// Envíos → ↩️ Devoluciones (o el detalle de una venta en Reportes). Se busca la venta por cliente, teléfono,
+// N° de venta o escaneando la etiqueta de la prenda; se elige qué prendas y cuántas vuelven, el motivo y qué
+// se hace (reembolso, cambio por otra prenda o saldo a favor). La función registrar_devolucion (schema-v11)
+// guarda todo y ajusta el stock en una sola transacción. La venta no se borra: venta_items.devuelto lleva
+// cuántas se devolvieron, así nunca se devuelve más de lo vendido. Solo el admin registra y anula;
+// los asesores ven el historial y pueden usar un saldo a favor en una venta.
+const DEV_MOTIVOS={talla:'Talla', falla:'Falla', color:'Cambio de color', otro:'Otro'};
+const DEV_RES={reembolso:'💵 Reembolso', cambio:'🔁 Cambio por otra prenda', saldo:'🎟 Saldo a favor'};
+const DEV_DEST={tienda:'🏬 volvió a la tienda', no_vuelve:'⚠ no volvió al stock', cancelado:'📦 cancelada (no se había entregado)'};
+let DEV_CACHE=[], DEV_FILTRO='mes', DEV_BUSCA='', DEV_V=null, DEV_MARCA=null, SALDO_DEV=null;
+const devItems = d => Array.isArray(d.items)?d.items:[];
+const devPrendas = d => devItems(d).reduce((s,i)=>s+(+i.cantidad||0),0);
+const devAlStock = d => devItems(d).filter(i=>i.destino==='tienda'||i.destino==='cancelado').reduce((s,i)=>s+(+i.cantidad||0),0);
+const devLinea = i => `${i.cantidad}× ${cbEsc(peCorto(i.nombre))}${i.color?' '+cbEsc(i.color):''} <b>${cbEsc(i.talla||'')}</b>`;
+const devSaldoPend = d => !d.anulada_at && (d.resolucion==='cambio'||d.resolucion==='saldo') && !d.saldo_usado_at && +d.monto>0;
+const devNorm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
+const devMes = f => fechaInput(f).slice(0,7);
+function devErr(e){
+  const m=(e&&e.message)||String(e||'');
+  if(/MAS_DE_LO_VENDIDO/.test(m)) return 'Ya se devolvió todo lo vendido de esa prenda'+(m.includes(':')?' — '+m.split(':').slice(1).join(':').trim():'');
+  if(/VENTA_ANULADA/.test(m)) return 'Esa venta está anulada';
+  if(/YA_ANULADA/.test(m)) return 'Esa devolución ya estaba anulada';
+  if(/registrar_devolucion|anular_devolucion|devuelto|schema cache|resolucion/.test(m)) return 'Falta activar devoluciones en Supabase (schema-v11)';
+  return 'Error: '+m;
+}
+
+// ── Historial ──
+async function renderDevoluciones(){
+  const v=document.getElementById('view');
+  const { data, error } = await db.from('devoluciones').select('*').order('fecha',{ascending:false}).limit(500);
+  if(TAB!=='envios'||ENV_VISTA!=='dev') return;
+  if(error){ v.innerHTML=envTabsHTML()+`<div class="card"><b>Devoluciones no disponible</b><div class="muted" style="margin-top:.4rem">${cbEsc(devErr(error))}</div></div>`; return; }
+  DEV_CACHE=data||[];
+  const vivas=DEV_CACHE.filter(d=>!d.anulada_at), mes=devMes(new Date());
+  const delMes=vivas.filter(d=>devMes(d.fecha)===mes), saldos=vivas.filter(devSaldoPend);
+  const sum=(a,f)=>a.reduce((s,x)=>s+(+f(x)||0),0);
+  v.innerHTML = envTabsHTML()+`
+    <div class="row" style="justify-content:space-between;margin-bottom:.8rem;gap:.5rem"><h2 class="page" style="margin:0">Devoluciones</h2>${ES_ADMIN?'<button class="btn btn-gold" onclick="abrirDevolucion()">＋ Nueva devolución</button>':''}</div>
+    ${ES_ADMIN?'':'<div class="muted" style="font-size:12px;margin:-.4rem 0 .7rem">Las devoluciones las registra Homero. Aquí puedes ver quién devolvió qué y usar un saldo a favor.</div>'}
+    <div class="kpis">
+      <div class="kpi"><div class="l">↩️ Este mes</div><div class="v">${delMes.length}</div><div class="muted" style="font-size:11px">${sum(delMes,devPrendas)} prenda(s) · ${sum(delMes,devAlStock)} volvieron al stock</div></div>
+      <div class="kpi"><div class="l">💵 Reembolsado (mes)</div><div class="v" style="color:var(--red)">${money(sum(delMes.filter(d=>d.resolucion==='reembolso'),d=>d.monto))}</div><div class="muted" style="font-size:11px">plata devuelta</div></div>
+      <div class="kpi"><div class="l">🎟 Saldos sin usar</div><div class="v" style="color:var(--yellow)">${saldos.length}</div><div class="muted" style="font-size:11px">${money(sum(saldos,d=>d.monto))} a favor de clientes</div></div>
+      <div class="kpi"><div class="l">Descontado de ventas (mes)</div><div class="v" style="color:var(--red)">${money(sum(delMes,d=>d.monto))}</div><div class="muted" style="font-size:11px">reembolsos + cambios + saldos</div></div>
     </div>
-    <p class="muted" style="font-size:12px;margin-bottom:.7rem">Elige cuántas prendas devuelve el cliente. ${v.tipo==='local'?'Se repone el stock de tienda automáticamente.':'(Dropshipping: no afecta el stock de tienda.)'}</p>
-    <div style="border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:.4rem 0;margin-bottom:.7rem">${filas}</div>
-    <label class="lbl">Monto a devolver al cliente</label>
-    <input class="fld" id="dev-monto" type="number" step="0.5" value="0.00" style="margin-bottom:.7rem">
-    <label class="lbl">Motivo</label>
-    <input class="fld" id="dev-motivo" placeholder="Ej: talla equivocada, defecto…" style="margin-bottom:.9rem">
-    <button class="btn btn-green" style="width:100%;padding:.8rem" onclick="guardarDevolucion('${ventaId}')">Confirmar devolución</button>`;
-  showModal(html);
+    <input class="fld" id="dev-busca" placeholder="🔎 Buscar por cliente, teléfono o N° de venta" value="${cbEsc(DEV_BUSCA)}" oninput="DEV_BUSCA=this.value;devPintarLista()" style="margin-bottom:.6rem">
+    <div id="dev-chips" style="display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.8rem"></div>
+    <div id="dev-lista"></div>`;
+  devPintarLista();
 }
-function devQ(idx,d,max){
-  const el=document.getElementById('devq-'+idx);
-  let q=(+el.dataset.q)+d; if(q<0)q=0; if(q>max)q=max;
-  el.dataset.q=q; el.textContent=q;
-  // recalcular monto sugerido = suma prendas devueltas a precio unitario
-  let m=0; document.querySelectorAll('[id^="devq-"]').forEach(s=>{ m+=(+s.dataset.q)*(+s.dataset.precio); });
-  document.getElementById('dev-monto').value=m.toFixed(2);
+function devPintarLista(){
+  const el=document.getElementById('dev-lista'); if(!el) return;
+  const mes=devMes(new Date()), hace30=Date.now()-30*864e5;
+  const chip=(f,l)=>`<button onclick="DEV_FILTRO='${f}';devPintarLista()" style="padding:.4rem .8rem;border-radius:20px;border:1px solid ${DEV_FILTRO===f?'var(--gold)':'var(--border)'};background:${DEV_FILTRO===f?'var(--gold)':'var(--surface2)'};color:${DEV_FILTRO===f?'#000':'var(--text)'};font-size:12px">${l}</button>`;
+  document.getElementById('dev-chips').innerHTML=chip('mes','Este mes')+chip('30','30 días')+chip('saldos','🎟 Saldos sin usar')+chip('todas','Todas');
+  const q=devNorm(DEV_BUSCA), qd=q.replace(/\D/g,'');
+  let lista = DEV_FILTRO==='mes'?DEV_CACHE.filter(d=>devMes(d.fecha)===mes) : DEV_FILTRO==='30'?DEV_CACHE.filter(d=>new Date(d.fecha)>=hace30)
+            : DEV_FILTRO==='saldos'?DEV_CACHE.filter(devSaldoPend) : DEV_CACHE;
+  if(q) lista=lista.filter(d=>devNorm(d.cliente_nombre).includes(q) || (qd && ((d.cliente_telefono||'').replace(/\D/g,'').includes(qd) || String(d.venta_folio)===qd || String(d.folio)===qd)) || devItems(d).some(i=>devNorm(i.sku)===q));
+  el.innerHTML = lista.length ? lista.map(devCard).join('') : `<div class="empty">${q?'No hay devoluciones que coincidan'+(DEV_FILTRO!=='todas'?' en esta vista (prueba «Todas»)':''):'No hay devoluciones en esta vista'}</div>`;
 }
-async function guardarDevolucion(ventaId){
-  const v=(window._ventasCache||[]).find(x=>x.id===ventaId); if(!v) return;
-  const items=[];
-  document.querySelectorAll('[id^="devq-"]').forEach(s=>{
-    const q=+s.dataset.q; if(q>0) items.push({ sku:s.dataset.sku, cantidad:q, precio_unit:+s.dataset.precio });
-  });
-  if(items.length===0){ toast('Elige al menos 1 prenda a devolver'); return; }
-  const monto=parseFloat(document.getElementById('dev-monto').value)||0;
-  const motivo=document.getElementById('dev-motivo').value||null;
-  // nombres para el registro
-  const its=(window._itemsByVenta||{})[ventaId]||[];
-  items.forEach(it=>{ const src=its.find(x=>x.sku===it.sku); if(src){ it.nombre=src.nombre; it.talla=src.talla; it.costo_unit=src.costo_unit; }});
-  const repuso = v.tipo==='local';
-  const { error } = await db.from('devoluciones').insert({
-    venta_id:ventaId, venta_folio:v.folio, vendedor:v.vendedor, cliente_nombre:v.cliente_nombre,
-    tipo:v.tipo, items, monto, repuso_stock:repuso, motivo
-  });
-  if(error){ toast('Error: '+error.message); return; }
-  // reponer stock si fue venta local (el producto vuelve a la tienda)
-  if(repuso){
-    for(const it of items){
-      const { data:p } = await db.from('productos').select('stock').eq('sku',it.sku).single();
-      if(p) await db.from('productos').update({ stock:(p.stock||0)+it.cantidad }).eq('sku',it.sku);
-    }
+function devCard(d){
+  const an=!!d.anulada_at, pend=devSaldoPend(d);
+  const acc=[];
+  if(pend) acc.push(`<button class="btn btn-gold" onclick="usarSaldoDev('${d.id}')">🛒 Usar el saldo en una venta</button>`, `<button class="btn btn-ghost" onclick="saldoUsadoDev('${d.id}')">✓ Ya lo usó</button>`);
+  if(ES_ADMIN && !an) acc.push(`<button class="btn btn-ghost" style="color:var(--red)" onclick="anularDev('${d.id}')">✖ Anular</button>`);
+  return `<div class="card" style="border-left:3px solid ${an?'var(--border)':d.resolucion==='reembolso'?'var(--red)':'var(--gold)'};${an?'opacity:.6':''}">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;gap:.5rem">
+      <div><b>Devolución #${d.folio}</b> <span class="muted" style="font-size:12px">· ${fechaCorta(d.fecha)}${d.venta_folio?' · venta #'+d.venta_folio:''}${d.motivo?' · '+cbEsc(DEV_MOTIVOS[d.motivo]||d.motivo):''}</span></div>
+      <b style="white-space:nowrap;color:${an?'var(--soft)':'var(--red)'}">${an?'ANULADA':'-'+money(d.monto)}</b></div>
+    <div style="font-size:13px;margin-top:.3rem">🧍 ${cbEsc(d.cliente_nombre||'Sin nombre')}${d.cliente_telefono?' · 📞 '+cbEsc(d.cliente_telefono):''}</div>
+    ${devItems(d).map(i=>`<div style="font-size:13px">↩️ ${devLinea(i)} <span class="muted" style="font-size:12px">· ${DEV_DEST[i.destino]||''}</span></div>`).join('')}
+    <div class="muted" style="font-size:12px;margin-top:.3rem">${DEV_RES[d.resolucion]||DEV_RES.reembolso}${pend?' · <span style="color:var(--yellow)">saldo sin usar</span>':d.saldo_usado_at?` · usado${d.saldo_usado_venta?' en la venta #'+d.saldo_usado_venta:''} ✓`:''}${d.registrado_por?' · registró '+cbEsc(d.registrado_por):''}${d.nota?' · 📝 '+cbEsc(d.nota):''}${an?` · anulada${d.anulada_por?' por '+cbEsc(d.anulada_por):''}`:''}</div>
+    ${acc.length?`<div class="grid2" style="margin-top:.5rem">${acc.join('')}</div>`:''}</div>`;
+}
+
+// ── Nueva devolución: 1) buscar la venta ──
+async function abrirDevolucion(ventaId){
+  if(!ES_ADMIN){ toast('Las devoluciones las registra el administrador'); return; }
+  if(!productosCache.length) await loadProductos();
+  DEV_V=null; DEV_MARCA=null;
+  showModal(`<div class="row" style="justify-content:space-between;margin-bottom:.6rem"><b style="font-size:16px">↩️ Nueva devolución</b><button class="btn btn-ghost" style="padding:.3rem .7rem" onclick="closeModal()">✕</button></div><div id="dev-paso"></div>`);
+  if(ventaId) return devElegirVenta(ventaId);
+  devPasoBuscar();
+}
+function devPasoBuscar(){
+  const paso=document.getElementById('dev-paso'); if(!paso) return;
+  DEV_V=null; DEV_MARCA=null;
+  paso.innerHTML=`
+    <label class="lbl">¿De qué venta es? Busca por cliente, teléfono o N° de venta</label>
+    <div class="row" style="gap:.4rem"><input class="fld" id="dev-q" placeholder="Ej: María, 0987…, 245" autocomplete="off" enterkeyhint="search" onkeydown="if(event.key==='Enter'){event.preventDefault();devBuscar()}" style="flex:1"><button class="btn btn-gold" onclick="devBuscar()">Buscar</button></div>
+    <button class="btn btn-ghost" style="width:100%;margin-top:.5rem;padding:.75rem" onclick="devEscanear()">📷 Escanear la etiqueta de la prenda devuelta</button>
+    <div class="muted" style="font-size:12px;margin-top:.3rem">Con la pistola lectora: toca el buscador y escanea la etiqueta.</div>
+    <div id="dev-encontradas" style="margin-top:.7rem"></div>`;
+  if(!('ontouchstart' in window)) setTimeout(()=>{ const i=document.getElementById('dev-q'); if(i) i.focus(); },60);
+}
+// Ventas recientes (hasta 2000) con lo necesario para buscar sin importar tildes ni el formato del teléfono
+async function devVentasRecientes(){
+  let todo=[];
+  for(let i=0;i<2000;i+=1000){
+    const { data, error } = await db.from('ventas').select('id,folio,fecha,tipo,vendedor,cliente_nombre,cliente_telefono,ciudad,total').eq('anulada',false).order('fecha',{ascending:false}).range(i,i+999);
+    if(error) break; todo=todo.concat(data||[]); if((data||[]).length<1000) break;
   }
-  toast('✓ Devolución registrada'+(repuso?' · stock repuesto':''));
-  closeModal();
-  renderReportes();
+  return todo;
+}
+async function devBuscar(txt){
+  const inp=document.getElementById('dev-q'), res=document.getElementById('dev-encontradas'); if(!res) return;
+  const q=(txt!=null?txt:(inp?inp.value:'')).trim();
+  if(txt!=null && inp) inp.value=q;
+  if(!q){ res.innerHTML=''; return; }
+  res.innerHTML='<div class="muted">Buscando…</div>';
+  const p=productoDeCodigo(q);
+  let ventas=[];
+  DEV_MARCA = p ? p.sku : null;
+  if(p){ // etiqueta: en qué ventas salió esa prenda (sin las ya devueltas)
+    const { data:its } = await db.from('venta_items').select('venta_id,cantidad,devuelto').eq('sku',p.sku);
+    const ids=[...new Set((its||[]).filter(i=>i.cantidad>(i.devuelto||0)).map(i=>i.venta_id))].slice(0,150);
+    if(ids.length){ const { data } = await db.from('ventas').select('id,folio,fecha,tipo,vendedor,cliente_nombre,cliente_telefono,ciudad,total').in('id',ids).eq('anulada',false).order('fecha',{ascending:false}).limit(25); ventas=data||[]; }
+  } else {
+    const todas=await devVentasRecientes(), n=devNorm(q), d=q.replace(/\D/g,'');
+    ventas=todas.filter(v=> (/^#?\d{1,5}$/.test(q) && String(v.folio)===d)
+      || (d.length>=6 && (v.cliente_telefono||'').replace(/\D/g,'').includes(d.replace(/^0/,'').replace(/^593/,'')))
+      || (!/^#?\d+$/.test(q) && n.split(/\s+/).every(w=>devNorm(v.cliente_nombre).includes(w)))).slice(0,25);
+  }
+  if(!document.getElementById('dev-encontradas')) return;
+  if(!ventas.length){ res.innerHTML=`<div class="empty" style="padding:1rem">${p?`No encontré ventas con <b>${cbEsc(nombreCorto(p))} ${cbEsc(p.color||'')} ${cbEsc(p.talla||'')}</b> sin devolver.`:'No encontré ventas con esa búsqueda.'}</div>`; return; }
+  const ids=ventas.map(v=>v.id);
+  const { data:its } = await db.from('venta_items').select('venta_id,sku,nombre,talla,cantidad,devuelto').in('venta_id',ids);
+  const por={}; (its||[]).forEach(i=>(por[i.venta_id]=por[i.venta_id]||[]).push(i));
+  res.innerHTML = `${p?`<div class="muted" style="font-size:12px;margin-bottom:.4rem">Ventas con <b>${cbEsc(nombreCorto(p))} · ${cbEsc(p.color||'')} · ${cbEsc(p.talla||'')}</b> (la más reciente primero):</div>`:''}`+ventas.map(v=>{
+    const li=por[v.id]||[];
+    return `<div class="card" style="margin:0 0 .5rem;cursor:pointer;background:var(--surface2)" onclick="devElegirVenta('${v.id}')">
+      <div class="row" style="justify-content:space-between;gap:.4rem"><span><b>#${v.folio}</b> <span class="badge ${TIPO_BADGE(v.tipo)[0]}">${TIPO_BADGE(v.tipo)[2]}</span> <small class="muted">${fechaCorta(v.fecha)} · ${cbEsc(v.vendedor||'')}</small></span><b>${money(v.total)}</b></div>
+      <div style="font-size:13px">🧍 ${cbEsc(v.cliente_nombre||'Sin nombre')}${v.cliente_telefono?' · '+cbEsc(v.cliente_telefono):''}</div>
+      <div class="muted" style="font-size:12px">${li.map(i=>{ const c=(productosCache.find(x=>x.sku===i.sku)||{}).color||''; const dv=+i.devuelto||0;
+        return `<span style="${i.sku===DEV_MARCA?'color:var(--gold);font-weight:600':''}${dv>=i.cantidad?'text-decoration:line-through':''}">${i.cantidad}× ${cbEsc(peCorto(i.nombre))} ${cbEsc(c)} ${cbEsc(i.talla||'')}${dv?` (devolvió ${dv})`:''}</span>`; }).join(' · ')}</div></div>`;
+  }).join('');
+}
+function devEscanear(){ escanearUnCodigo('Escanear la prenda devuelta', cod=>devBuscar(cod)); }
+
+// ── 2) elegir prendas, motivo y qué se hace ──
+async function devElegirVenta(id){
+  const paso=document.getElementById('dev-paso'); if(!paso) return;
+  paso.innerHTML='<div class="muted">Cargando la venta…</div>';
+  const [rv,ri,rd] = await Promise.all([
+    db.from('ventas').select('*').eq('id',id).single(),
+    db.from('venta_items').select('*').eq('venta_id',id),
+    db.from('devoluciones').select('*').eq('venta_id',id).is('anulada_at',null).order('fecha')]);
+  if(rv.error||!rv.data){ paso.innerHTML=`<div class="empty">No se pudo abrir la venta.</div><button class="btn btn-ghost" style="width:100%" onclick="devPasoBuscar()">← Buscar otra</button>`; return; }
+  if(ri.error){ paso.innerHTML=`<div class="card">${cbEsc(devErr(ri.error))}</div>`; return; }
+  const v=rv.data;
+  if(v.anulada){ paso.innerHTML=`<div class="empty">La venta #${v.folio} está anulada.</div><button class="btn btn-ghost" style="width:100%" onclick="devPasoBuscar()">← Buscar otra</button>`; return; }
+  const items=(ri.data||[]).map(i=>({...i, color:(productosCache.find(p=>p.sku===i.sku)||{}).color||'', quedan:i.cantidad-(+i.devuelto||0), q:0, dest:null, pend:!!(i.por_entregar && !i.entregado_at)}));
+  const sub=+v.subtotal||0, desc=+v.descuento_monto||0;
+  DEV_V={ v, items, prev:rd.data||[], factor: sub>0 && desc ? Math.max(0,(sub-desc)/sub) : 1, motivo:null, resol:null, monto:0, manual:false };
+  if(DEV_MARCA){ const k=items.findIndex(i=>i.sku===DEV_MARCA && i.quedan>0); if(k>=0) devQ(k,1,true); }
+  const prev=DEV_V.prev;
+  paso.innerHTML=`
+    <div class="card" style="background:var(--surface2);margin:0 0 .7rem">
+      <div class="row" style="justify-content:space-between;gap:.4rem"><b>Venta #${v.folio}</b><span class="badge ${TIPO_BADGE(v.tipo)[0]}">${TIPO_BADGE(v.tipo)[1]}</span></div>
+      <div class="muted" style="font-size:12px">${new Date(v.fecha).toLocaleString('es-EC',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})} · ${cbEsc(v.vendedor||'')} · total ${money(v.total)}${desc>0?' (con descuento)':''}</div>
+      <div style="font-size:13px;margin-top:.2rem">🧍 ${cbEsc(v.cliente_nombre||'Sin nombre')}${v.cliente_telefono?' · 📞 '+cbEsc(v.cliente_telefono):''}</div>
+      ${prev.length?`<div style="font-size:12px;margin-top:.3rem;color:var(--yellow)">Ya tiene ${prev.length===1?'una devolución':prev.length+' devoluciones'}: ${prev.map(d=>`#${d.folio} (${devPrendas(d)} prenda${devPrendas(d)>1?'s':''}, ${money(d.monto)})`).join(', ')}</div>`:''}
+      <button class="btn btn-ghost" style="margin-top:.5rem;padding:.3rem .7rem;font-size:12px" onclick="devPasoBuscar()">← Es otra venta</button>
+    </div>
+    <label class="lbl">¿Qué prendas devuelve?</label>
+    <div id="dev-items"></div>
+    <label class="lbl" style="margin-top:.8rem">¿Por qué la devuelve?</label>
+    <div class="seg dev-seg" id="dev-motivo">${Object.entries(DEV_MOTIVOS).map(([m,l])=>`<button data-m="${m}" onclick="devSeg('motivo',this)">${l}</button>`).join('')}</div>
+    <label class="lbl" style="margin-top:.8rem">¿Qué se hace?</label>
+    <div class="seg dev-seg" id="dev-resol">${Object.entries(DEV_RES).map(([m,l])=>`<button data-m="${m}" onclick="devSeg('resol',this)">${l}</button>`).join('')}</div>
+    <div id="dev-resol-txt" class="muted" style="font-size:12px;margin-top:.3rem"></div>
+    <label class="lbl" style="margin-top:.8rem" id="dev-monto-lbl">Monto $</label>
+    <input class="fld" id="dev-monto" type="number" step="0.01" min="0" inputmode="decimal" oninput="DEV_V.manual=true;DEV_V.monto=Math.max(0,+this.value||0);devPintarTot()">
+    <div id="dev-monto-txt" class="muted" style="font-size:12px;margin-top:.25rem"></div>
+    <label class="lbl" style="margin-top:.7rem">Nota (opcional)</label>
+    <input class="fld" id="dev-nota" placeholder="Ej: le quedó grande, se llevó una M">
+    <div id="dev-tot" class="card" style="margin-top:.8rem;background:var(--surface2)"></div>
+    <div class="grid2"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-green" id="dev-guardar" onclick="devGuardar()">↩️ Registrar devolución</button></div>`;
+  devPintarItems(); devPintarTot();
+}
+function devFilaItem(i,k){
+  const nom=`${cbEsc(peCorto(i.nombre))}${i.color?' · '+cbEsc(i.color):''} · <b>${cbEsc(i.talla||'')}</b>`;
+  if(i.quedan<=0) return `<div class="dev-it" style="opacity:.5"><div style="font-size:13px">${nom}</div><div class="muted" style="font-size:12px">Ya se devolvió todo (${i.cantidad})</div></div>`;
+  const ops = i.es_local
+    ? [['tienda','🏬 Vuelve a la tienda','se suma al stock'],['no_vuelve','⚠ Dañada / no se vende','no se suma al stock']]
+    : [['tienda','🏬 Sí, está en la tienda','se suma al stock'],['no_vuelve','📦 No llegó','o se queda con la proveedora']];
+  const det = !i.q ? '' : i.pend
+    ? `<div class="dev-nota">📦 Todavía no se le entregaba: se cancela lo pendiente y deja de salir en «Por entregar». La prenda queda libre en el stock.</div>`
+    : `${i.es_local?'':'<div style="font-size:12px;margin-top:.45rem;color:var(--yellow)">La envió la proveedora: ¿la prenda llegó a la tienda?</div>'}
+       <div class="seg" style="margin-top:.4rem">${ops.map(([d,l,s])=>`<button class="${i.dest===d?'on':''}" onclick="devDest(${k},'${d}')">${l}<br><small style="font-weight:400;font-size:11px">${s}</small></button>`).join('')}</div>`;
+  return `<div class="dev-it${i.q?' on':''}${DEV_MARCA===i.sku?' marca':''}">
+    <div class="row" style="justify-content:space-between;gap:.5rem;align-items:center">
+      <div style="flex:1;font-size:13px">${nom}<div class="muted" style="font-size:12px">${money(i.precio_unit)} c/u · vendió ${i.cantidad}${+i.devuelto?` · ya devolvió ${i.devuelto}`:''}${i.pend?' · <span style="color:var(--yellow)">por entregar</span>':''}</div></div>
+      <div class="qtybox"><button onclick="devQ(${k},-1)">−</button><b style="min-width:22px;text-align:center">${i.q}</b><button onclick="devQ(${k},1)">+</button></div>
+    </div>${det}</div>`;
+}
+function devPintarItems(){ const el=document.getElementById('dev-items'); if(el && DEV_V) el.innerHTML=DEV_V.items.map(devFilaItem).join('')||'<div class="muted">Esta venta no tiene prendas registradas.</div>'; }
+function devQ(k,d,silencio){
+  const i=DEV_V.items[k]; if(!i) return;
+  const q=Math.min(Math.max(0,i.q+d), i.quedan);
+  if(d>0 && q===i.q && !silencio){ toast(`Solo quedan ${i.quedan} por devolver de esa prenda`); return; }
+  i.q=q;
+  if(q>0 && !i.dest) i.dest = i.pend ? 'cancelado' : (i.es_local ? 'tienda' : null);
+  if(q===0 && !i.pend && !i.es_local) i.dest=null;
+  if(silencio) return;
+  devPintarItems(); devPintarTot();
+}
+function devDest(k,d){ DEV_V.items[k].dest=d; devPintarItems(); devPintarTot(); }
+function devSeg(campo, btn){
+  document.querySelectorAll('#dev-'+campo+' button').forEach(b=>b.classList.toggle('on',b===btn));
+  DEV_V[campo]=btn.dataset.m; devPintarTot();
+}
+const devSugerido = () => Math.round(DEV_V.items.reduce((s,i)=>s+i.q*(+i.precio_unit||0),0)*DEV_V.factor*100)/100;
+function devPintarTot(){
+  const el=document.getElementById('dev-tot'); if(!el||!DEV_V) return;
+  const its=DEV_V.items.filter(i=>i.q>0), n=its.reduce((s,i)=>s+i.q,0);
+  const alStock=its.filter(i=>i.dest==='tienda'||i.dest==='cancelado').reduce((s,i)=>s+i.q,0);
+  const sug=devSugerido();
+  if(!DEV_V.manual) DEV_V.monto=sug;
+  const inp=document.getElementById('dev-monto');
+  if(inp && document.activeElement!==inp) inp.value = n||DEV_V.manual ? DEV_V.monto.toFixed(2) : '';
+  const r=DEV_V.resol, v=DEV_V.v;
+  document.getElementById('dev-monto-lbl').textContent = r==='cambio'?'Vale para la prenda nueva $':r==='saldo'?'Saldo a favor del cliente $':'Le devolvemos al cliente $';
+  document.getElementById('dev-resol-txt').textContent = r==='reembolso'?'Se le devuelve la plata.':r==='cambio'?'Se lleva otra prenda: al terminar te llevo a Vender y el monto se descuenta de lo que paga.':r==='saldo'?'No se le da plata: le queda a favor para otra compra (sale en Devoluciones → Saldos sin usar).':'';
+  document.getElementById('dev-monto-txt').innerHTML = !n ? '' : [
+    DEV_V.factor<1?`Precio pagado de esas prendas con el descuento de la venta: ${money(sug)}`:`Precio pagado de esas prendas: ${money(sug)}`,
+    v.tipo!=='local' && +v.envio_cobrado>0 ? `El envío (${money(v.envio_cobrado)}) no se suma: escríbelo si también se lo devuelves.` : '',
+    DEV_V.manual && Math.abs(DEV_V.monto-sug)>0.004 ? `<a href="#" style="color:var(--gold)" onclick="DEV_V.manual=false;document.getElementById('dev-monto').blur();devPintarTot();return false">Volver a ${money(sug)}</a>` : ''
+  ].filter(Boolean).join('<br>');
+  const faltaDest=its.some(i=>!i.dest);
+  el.innerHTML = !n ? '<div class="muted" style="font-size:13px">Toca ＋ en las prendas que devuelve.</div>' : `
+    <div class="totline"><span class="muted">Prendas que devuelve</span><span>${n}</span></div>
+    <div class="totline"><span class="muted">Vuelven al stock de la tienda</span><span>${faltaDest?'<span style="color:var(--yellow)">falta decir si llegó</span>':alStock}</span></div>
+    <div class="totline big"><span>${r==='cambio'?'Vale para la prenda nueva':r==='saldo'?'Saldo a favor':r==='reembolso'?'Devolver al cliente':'Monto'}</span><span>${money(DEV_V.monto)}</span></div>
+    <div class="muted" style="font-size:12px">Se descuenta de las ventas en Reportes.</div>`;
+}
+async function devGuardar(){
+  const D=DEV_V; if(!D) return;
+  const its=D.items.filter(i=>i.q>0);
+  if(!its.length){ toast('Toca ＋ en la prenda que devuelve'); return; }
+  if(its.some(i=>!i.dest)){ toast('Dinos si la prenda llegó a la tienda'); return; }
+  if(!D.motivo){ toast('Elige por qué la devuelve'); return; }
+  if(!D.resol){ toast('Elige qué se hace: reembolso, cambio o saldo a favor'); return; }
+  const inp=document.getElementById('dev-monto'); if(inp && inp.value!==''){ D.monto=Math.max(0,+inp.value||0); }
+  const monto=Math.round(D.monto*100)/100, v=D.v;
+  const yaDev=D.prev.reduce((s,d)=>s+(+d.monto||0),0);
+  if(monto+yaDev > (+v.total||0)+0.004 && !confirm(`Ojo: con esta devolución se le devolvería ${money(monto+yaDev)} y la venta fue de ${money(v.total)}.\n¿Seguir igual?`)) return;
+  const alStock=its.filter(i=>i.dest!=='no_vuelve').reduce((s,i)=>s+i.q,0), n=its.reduce((s,i)=>s+i.q,0);
+  const resTxt = D.resol==='reembolso'?`Le devuelves ${money(monto)}`:D.resol==='cambio'?`Cambio: ${money(monto)} para la prenda nueva`:`Saldo a favor: ${money(monto)}`;
+  if(!confirm(`¿Registrar la devolución de ${n} prenda${n>1?'s':''} de ${(v.cliente_nombre||'la venta #'+v.folio).trim()}?\n\n${alStock?`${alStock} vuelve${alStock>1?'n':''} al stock.`:'No vuelve nada al stock.'}\n${resTxt}.`)) return;
+  const btn=document.getElementById('dev-guardar'); btn.disabled=true; btn.textContent='Guardando…';
+  const nota=(document.getElementById('dev-nota').value||'').trim();
+  const { data:d, error } = await db.rpc('registrar_devolucion',{ p:{ venta_id:v.id, motivo:D.motivo, resolucion:D.resol, monto, nota, quien:VENDEDOR,
+    items:its.map(i=>({ venta_item_id:i.id, cantidad:i.q, destino:i.dest })) } });
+  if(error){ toast(devErr(error)); btn.disabled=false; btn.textContent='↩️ Registrar devolución'; return; }
+  DEV_V=null;
+  loadProductos(); actualizarBadgeEnvios(); if(typeof pintarBannerPE==='function') pintarBannerPE();
+  const lineas=devItems(d).map(i=>`• ${i.cantidad}x ${peCorto(i.nombre)} ${i.color||''} ${i.talla||''}`.replace(/ +/g,' ').trim()+(i.destino==='tienda'?' (vuelve al stock)':i.destino==='cancelado'?' (no se había entregado: cancelada)':' (no vuelve al stock)')).join('\n');
+  const msg=`↩️ DEVOLUCIÓN #${d.folio} · venta #${d.venta_folio}\n👤 ${d.cliente_nombre||'Cliente'}${d.cliente_telefono?' · '+d.cliente_telefono:''}\nMotivo: ${DEV_MOTIVOS[d.motivo]||d.motivo}\n\n${lineas}\n\n${DEV_RES[d.resolucion]}: ${money(d.monto)}${d.nota?'\n📝 '+d.nota:''}\nRegistró: ${VENDEDOR}`;
+  const saldo = d.resolucion!=='reembolso' && +d.monto>0;
+  window._devHecha=d;
+  showModal(`<div style="text-align:center"><div style="font-size:44px">↩️</div><b style="font-size:17px">Devolución #${d.folio} registrada</b>
+    <p class="muted" style="margin:.5rem 0 1rem">${devAlStock(d)?`${devAlStock(d)} prenda${devAlStock(d)>1?'s':''} de vuelta en el stock. `:''}${d.resolucion==='reembolso'?`Devuélvele <b>${money(d.monto)}</b> al cliente.`:d.resolucion==='cambio'?`Ahora vende la prenda nueva: los <b>${money(d.monto)}</b> se descuentan de lo que paga.`:`Le quedan <b>${money(d.monto)}</b> a favor para otra compra.`}</p>
+    ${saldo?`<button class="btn btn-gold" style="width:100%;padding:.9rem" onclick="usarSaldoDev(window._devHecha)">🛒 ${d.resolucion==='cambio'?'Vender la prenda nueva':'Usar el saldo ahora'}</button>`:''}
+    <a class="btn btn-green" style="display:block;padding:.9rem;text-decoration:none;margin-top:.6rem" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">📲 Compartir por WhatsApp</a>
+    <button class="btn btn-ghost" style="width:100%;margin-top:.6rem" onclick="closeModal();if(TAB==='envios'&&ENV_VISTA==='dev')renderDevoluciones();else if(TAB==='reportes')renderReportes();">Listo</button></div>`);
+  if(TAB==='envios'&&ENV_VISTA==='dev') renderDevoluciones();
+}
+
+// ── Saldo a favor / cambio: usarlo en una venta ──
+function usarSaldoDev(x){
+  const d = typeof x==='string' ? DEV_CACHE.find(y=>y.id===x) : x; if(!d) return;
+  SALDO_DEV={ id:d.id, folio:d.folio, monto:+d.monto||0, cliente:d.cliente_nombre||'', tel:d.cliente_telefono||'' };
+  closeModal(); MODO='venta'; go('vender');
+  toast(`🎟 Saldo de ${money(SALDO_DEV.monto)} listo: arma la venta`);
+}
+function quitarSaldoDev(){ SALDO_DEV=null; renderVender(); }
+const saldoBannerHTML = () => !SALDO_DEV||MODO!=='venta' ? '' : `<div class="card" style="border-left:3px solid var(--gold)">
+  <div class="row" style="justify-content:space-between;gap:.5rem;align-items:flex-start"><div><b>🎟 Saldo a favor: ${money(SALDO_DEV.monto)}</b>
+  <div style="font-size:13px;margin-top:.15rem">${cbEsc(SALDO_DEV.cliente||'Cliente')} · devolución #${SALDO_DEV.folio}</div>
+  <div class="muted" style="font-size:12px">Agrega la prenda nueva y registra la venta normal: el total ya muestra cuánto cobrar.</div></div>
+  <button class="btn btn-ghost" style="padding:.3rem .7rem;font-size:12px" onclick="quitarSaldoDev()">Quitar</button></div></div>`;
+async function saldoUsadoDev(id){
+  const d=DEV_CACHE.find(x=>x.id===id); if(!d) return;
+  const f=prompt(`¿${(d.cliente_nombre||'El cliente').trim()} ya usó su saldo de ${money(d.monto)}?\nEscribe el N° de la venta donde lo usó (o déjalo vacío):`,'');
+  if(f===null) return;
+  const { error } = await db.from('devoluciones').update({ saldo_usado_at:new Date().toISOString(), saldo_usado_venta:+String(f).replace(/\D/g,'')||null, saldo_usado_por:VENDEDOR }).eq('id',id).is('saldo_usado_at',null);
+  if(error){ toast(devErr(error)); return; }
+  toast('✓ Saldo marcado como usado'); renderDevoluciones();
+}
+async function anularDev(id){
+  const d=DEV_CACHE.find(x=>x.id===id); if(!d) return;
+  const st=devAlStock(d);
+  if(!confirm(`¿Anular la devolución #${d.folio} (venta #${d.venta_folio})?\n\nSe deshace todo: ${st?`${st} prenda${st>1?'s':''} se vuelve${st>1?'n':''} a restar del stock y `:''}la venta queda como antes.${d.saldo_usado_at?'\n⚠ Su saldo ya se usó en una venta.':''}`)) return;
+  const { error } = await db.rpc('anular_devolucion',{ p_id:id, p_quien:VENDEDOR });
+  if(error){ toast(devErr(error)); return; }
+  toast('Devolución anulada'); loadProductos(); actualizarBadgeEnvios(); renderDevoluciones();
+}
+
+// Escáner de un solo código (para buscar la venta de una prenda devuelta). Usa la misma librería que Vender.
+let ESC_UNO=false;
+async function escanearUnCodigo(titulo, alLeer){
+  activarSonido();
+  if(document.getElementById('esc-bg')) return;
+  ESC_UNO=false;
+  const bg=document.createElement('div'); bg.id='esc-bg'; bg.className='esc-bg';
+  bg.innerHTML=`<div class="esc-box">
+    <div class="row" style="justify-content:space-between;margin-bottom:.5rem"><b>📷 ${titulo}</b><button class="btn btn-ghost" onclick="cerrarEscanerUno()">Cerrar</button></div>
+    <div id="esc-cam" class="esc-cam"><div class="muted" style="padding:2rem;text-align:center">Abriendo la cámara…</div></div>
+    <div id="esc-msg" class="esc-msg">Apunta al código de la etiqueta.</div></div>`;
+  document.body.appendChild(bg);
+  try{
+    await cargarJS(LIB_ESCANER);
+    if(!document.getElementById('esc-bg')) return;
+    const F=Html5QrcodeSupportedFormats;
+    ESC=new Html5Qrcode('esc-cam',{ formatsToSupport:[F.QR_CODE,F.CODE_128], experimentalFeatures:{useBarCodeDetectorIfSupported:true}, verbose:false });
+    await ESC.start({facingMode:'environment'}, { fps:12, qrbox:(w,h)=>{ const s=Math.floor(Math.min(w,h)*0.75); return {width:s,height:Math.floor(s*0.8)}; } }, txt=>{
+      if(ESC_UNO) return; ESC_UNO=true;
+      const ok=!!productoDeCodigo(txt); pitido(ok);
+      cerrarEscanerUno().then(()=>alLeer(txt));
+    }, ()=>{});
+  }catch(e){
+    const cam=document.getElementById('esc-cam');
+    if(cam) cam.innerHTML=`<div style="padding:1rem;font-size:13px">⚠️ No se pudo abrir la cámara.<br><span class="muted">Dale permiso de cámara a esta página o escribe el código en el buscador.</span></div>`;
+  }
+}
+async function cerrarEscanerUno(){
+  const e=ESC; ESC=null;
+  if(e){ try{ await e.stop(); }catch(_){} try{ e.clear(); }catch(_){} }
+  const bg=document.getElementById('esc-bg'); if(bg) bg.remove();
 }
 
 // ════════════ CAMBIOS DE PRENDA ════════════
@@ -2003,7 +2311,7 @@ const cbEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':
 function envVista(v){ ENV_VISTA=v; renderEnvios(); }
 function envTabsHTML(){
   const b=(k,l)=>`<button class="${ENV_VISTA===k?'on':''}" onclick="envVista('${k}')">${l}</button>`;
-  return `<div class="seg" style="margin-bottom:1rem">${b('cod','🚚 Contra entrega')}${b('cambios','🔁 Cambios')}${b('pe','📦 Por entregar')}</div>`;
+  return `<div class="seg" style="margin-bottom:1rem">${b('cod','🚚 Contra entrega')}${b('cambios','🔁 Cambios')}${b('pe','📦 Por entregar')}${b('dev','↩️ Devoluciones')}</div>`;
 }
 // ── selector de prenda: género → prenda → color → talla (desde el inventario) ──
 function pkHTML(px){

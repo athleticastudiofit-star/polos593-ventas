@@ -4,7 +4,28 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Polos593 — Ventas & Stock</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* Compatibilidad con celulares viejos (28 dic 2026). Este bloque va en JavaScript antiguo a propósito:
+   si algo de la app no carga, el error se ve en la pantalla de ingreso en vez de quedarse en «Cargando vendedores…». */
+if(typeof globalThis==='undefined') window.globalThis=window;
+if(!Array.prototype.flatMap) Array.prototype.flatMap=function(f,t){ return Array.prototype.concat.apply([],this.map(f,t)); };
+if(!Object.fromEntries) Object.fromEntries=function(it){ var o={}; Array.from(it).forEach(function(e){ o[e[0]]=e[1]; }); return o; };
+if(window.Promise && !Promise.allSettled) Promise.allSettled=function(ps){ return Promise.all(Array.from(ps).map(function(p){ return Promise.resolve(p).then(function(v){ return {status:'fulfilled',value:v}; },function(e){ return {status:'rejected',reason:e}; }); })); };
+var LOGIN_LISTO=false, LOGIN_FALLA='';
+function loginFalla(m){
+  if(LOGIN_LISTO) return;
+  LOGIN_FALLA=m||LOGIN_FALLA;
+  var e=document.getElementById('login-err'), s=document.getElementById('login-vendedor');
+  if(!e||!s) return;
+  var c=(navigator.userAgent.match(/Chrome\/(\d+)/)||[])[1];
+  s.innerHTML='<option value="">No se pudo cargar la lista</option>';
+  e.textContent='No se pudo cargar: '+LOGIN_FALLA+(c?' (Chrome '+c+')':'')+'. Revisa el internet y toca Reintentar.';
+  var b=document.getElementById('login-retry'); if(b) b.style.display='';
+}
+window.addEventListener('error',function(ev){ if(!LOGIN_LISTO){ LOGIN_FALLA=LOGIN_FALLA||ev.message||'no bajó un archivo de la app'; loginFalla(); } },true);
+window.addEventListener('load',function(){ setTimeout(function(){ if(!LOGIN_LISTO) loginFalla(LOGIN_FALLA||'el internet no responde'); },15000); });
+</script>
+<script src="supabase-2.121.0.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -174,7 +195,8 @@ td{padding:.5rem .4rem;border-bottom:1px solid var(--border);font-size:13px}
   <select id="login-vendedor" class="fld" style="width:260px"><option value="">Cargando vendedores…</option></select>
   <input id="login-pin" type="tel" inputmode="numeric" placeholder="PIN de acceso" maxlength="8">
   <button onclick="doLogin()">Entrar</button>
-  <div class="login-err" id="login-err"></div>
+  <div class="login-err" id="login-err" style="max-width:280px;text-align:center"></div>
+  <button id="login-retry" style="display:none" onclick="location.reload()">Reintentar</button>
   <div class="muted" style="font-size:11px">Tu acceso queda guardado en este dispositivo</div>
 </div>
 
@@ -266,7 +288,11 @@ function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg
 
 // ── LOGIN ──
 async function initLogin(){
-  const { data } = await db.from('vendedores').select('nombre').eq('activo',true).order('nombre');
+  let data=null, error=null;
+  try{ ({ data, error } = await db.from('vendedores').select('nombre').eq('activo',true).order('nombre')); }catch(e){ error=e; }
+  if(error || !data || !data.length){ loginFalla((error&&error.message)||'la lista llegó vacía'); return; }
+  LOGIN_LISTO=true;
+  document.getElementById('login-err').textContent=''; document.getElementById('login-retry').style.display='none';
   const sel = document.getElementById('login-vendedor');
   sel.innerHTML = '<option value="">Elige tu nombre…</option>' + (data||[]).map(v=>`<option>${v.nombre}</option>`).join('');
   if (VENDEDOR && localStorage.getItem('p593_auth')==='1'){
@@ -2307,7 +2333,7 @@ async function cerrarEscanerUno(){
 let ENV_VISTA='cod', CB_FILTRO='abiertos', CB_VENTA=null, CB_CACHE=[];
 const CB_MOTIVOS={talla:'Talla', color:'Color', defecto:'Defecto', otro:'Otro'};
 const CB_EST={pendiente:['📝 Por enviar','b-cod'], enviado:['🚚 Enviado','b-local'], completado:['✅ Completado','b-local'], anulado:['✖ Anulado','b-drop']};
-const cbEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cbEsc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function envVista(v){ ENV_VISTA=v; renderEnvios(); }
 function envTabsHTML(){
   const b=(k,l)=>`<button class="${ENV_VISTA===k?'on':''}" onclick="envVista('${k}')">${l}</button>`;
@@ -2367,7 +2393,7 @@ async function abrirCambio(folio){
   if(folio) cbBuscarVenta(); else cbCalc();
 }
 function cbSeg(id, btn){ document.querySelectorAll('#'+id+' button').forEach(b=>b.classList.toggle('on',b===btn)); if(id==='cb-envio'){ const c=document.getElementById('cb-cobrado'); if(btn.dataset.m==='nosotros') c.value=0; else if(!(+c.value)) c.value=5; } cbCalc(); }
-const cbSegVal = id => (document.querySelector('#'+id+' button.on')||{}).dataset?.m;
+const cbSegVal = id => ((document.querySelector('#'+id+' button.on')||{}).dataset||{}).m;
 async function cbBuscarVenta(){
   const f=+document.getElementById('cb-folio').value, info=document.getElementById('cb-venta-info');
   CB_VENTA=null; document.getElementById('cb-sale-wrap').innerHTML=''; document.getElementById('cb-sale-pk').style.display='';
@@ -2950,7 +2976,7 @@ async function guardarGastoSoc(){
 }
 function editarGastoSoc(id){
   const g=((SOC&&SOC.gastos)||[]).find(x=>x.id===id); if(!g) return;
-  const esc=t=>String(t??'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  const esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
   SG_TIPO=g.tipo==='produccion'?'produccion':'gasto';
   const fecha=fechaInput(new Date(g.fecha));
   showModal(`<h3 style="margin:0 0 .3rem">✏️ Corregir gasto</h3>
@@ -3020,7 +3046,7 @@ function revError(e){
   const k = Object.keys(map).find(c=>m.includes(c));
   return k ? map[k] : m;
 }
-const escH = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const escH = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function revBadge(){
   const b=document.getElementById('nav-vend'); if(!b) return;
   try{

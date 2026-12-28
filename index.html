@@ -8,6 +8,20 @@
 /* Compatibilidad con celulares viejos (28 dic 2026). Este bloque va en JavaScript antiguo a propósito:
    si algo de la app no carga, el error se ve en la pantalla de ingreso en vez de quedarse en «Cargando vendedores…». */
 if(typeof globalThis==='undefined') window.globalThis=window;
+/* Chrome con las cookies / datos de sitios bloqueados: leer localStorage lanza SecurityError y la app no arrancaba
+   (Android de Rodrigo, 28 dic 2026). Se usa una memoria temporal: funciona igual, pero pide la clave cada vez que se abre. */
+var SIN_MEMORIA=false;
+try{ window.localStorage.setItem('p593_prueba','1'); window.localStorage.removeItem('p593_prueba'); }
+catch(e){
+  SIN_MEMORIA=true;
+  var _mem={}, _temp={
+    getItem:function(k){ return Object.prototype.hasOwnProperty.call(_mem,k)?_mem[k]:null; },
+    setItem:function(k,v){ _mem[k]=String(v); },
+    removeItem:function(k){ delete _mem[k]; },
+    clear:function(){ _mem={}; }
+  };
+  try{ Object.defineProperty(window,'localStorage',{value:_temp,configurable:true}); }catch(e2){}
+}
 if(!Array.prototype.flatMap) Array.prototype.flatMap=function(f,t){ return Array.prototype.concat.apply([],this.map(f,t)); };
 if(!Object.fromEntries) Object.fromEntries=function(it){ var o={}; Array.from(it).forEach(function(e){ o[e[0]]=e[1]; }); return o; };
 if(window.Promise && !Promise.allSettled) Promise.allSettled=function(ps){ return Promise.all(Array.from(ps).map(function(p){ return Promise.resolve(p).then(function(v){ return {status:'fulfilled',value:v}; },function(e){ return {status:'rejected',reason:e}; }); })); };
@@ -197,7 +211,7 @@ td{padding:.5rem .4rem;border-bottom:1px solid var(--border);font-size:13px}
   <button onclick="doLogin()">Entrar</button>
   <div class="login-err" id="login-err" style="max-width:280px;text-align:center"></div>
   <button id="login-retry" style="display:none" onclick="location.reload()">Reintentar</button>
-  <div class="muted" style="font-size:11px">Tu acceso queda guardado en este dispositivo</div>
+  <div class="muted" id="login-nota" style="font-size:11px;max-width:280px;text-align:center">Tu acceso queda guardado en este dispositivo</div>
 </div>
 
 <!-- APP -->
@@ -292,6 +306,7 @@ async function initLogin(){
   try{ ({ data, error } = await db.from('vendedores').select('nombre').eq('activo',true).order('nombre')); }catch(e){ error=e; }
   if(error || !data || !data.length){ loginFalla((error&&error.message)||'la lista llegó vacía'); return; }
   LOGIN_LISTO=true;
+  if(SIN_MEMORIA) document.getElementById('login-nota').textContent='Chrome tiene bloqueadas las cookies: vas a tener que poner tu clave cada vez que abras la app.';
   document.getElementById('login-err').textContent=''; document.getElementById('login-retry').style.display='none';
   const sel = document.getElementById('login-vendedor');
   sel.innerHTML = '<option value="">Elige tu nombre…</option>' + (data||[]).map(v=>`<option>${v.nombre}</option>`).join('');
